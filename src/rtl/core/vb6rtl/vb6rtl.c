@@ -291,6 +291,27 @@ int vb6_StrCmpT(const wchar_t* a, const wchar_t* b) {
     return vb6_TextCmp(a, b);
 }
 
+// §11.233 (第二百五十一刀): 二元比较的 VB6 口径 —— 按**两侧真实长度**逐字符比, 前缀相同则
+// 长者大。真机读数 (.temp/k233p/P364b, 17 格):
+//   C1 `"a" = "a "` False   C7 `"a" < "a "` True    (不补空格, 长度参与)
+//   C3 `"a" = "a" & Chr$(0)` False   C4/C5/C13 同理 (NUL 是普通字符, 不是串尾)
+//   C6 `Len(Chr$(0))` = 1   C11 `StrComp("a","a ",0)` = -1
+// 旧实现走 wcscmp ⇒ 遇 NUL 截断, 上面那一族全错成 True。长度从 BSTR 头取 (两侧都是 BSTR,
+// 发码侧已包过 vb6_BSTR_FromStr / CStr 族)。
+int vb6_StrCmpL(const wchar_t* a, const wchar_t* b) {
+    if (!a) a = L"";
+    if (!b) b = L"";
+    int32_t la = vb6_BSTR_Len((BSTR)a);
+    int32_t lb = vb6_BSTR_Len((BSTR)b);
+    int32_t n = la < lb ? la : lb;
+    // 逐字符比 (不能 memcmp: 小端下高位字节先比, U+0100 vs U+00FF 会答反)。
+    for (int32_t i = 0; i < n; i++) {
+        if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
+    }
+    if (la == lb) return 0;
+    return la < lb ? -1 : 1;
+}
+
 // ============================================================
 // 类支持: 实例分配/释放
 // ============================================================
@@ -526,6 +547,11 @@ struct vb6_SafeArray1D* vb6_VariantToSafeArray1D(vb6_VARIANT v) {
 //   只在 UBound/LBound 的变体实参站用: 不是数组 (含 Null / Empty / 标量) ⇒ 抛 13。
 //   注意**真数组但未分配**不走这里: 那条路首参是数组本体, 不进变体站, 仍旧 9 (口径未动)。
 struct vb6_SafeArray1D* vb6_VariantToSafeArray1DStrict(vb6_VARIANT v) {
+    /* 账 §11.180 (第一百九十七刀): vt 说「数组」而载体 NULL = **真数组但未分配**
+       （装箱口 vb6_VariantArrayTyped 给的就是这一形，P233 A1..A8）。真机对它报 **9**
+       而不是 13（`UBound(Empty)` 那一族才是 13，见上一段）。所以交回 NULL，让
+       vb6_UBound/LBound 自己走 `!safeArray` 那一支抛 9。 */
+    if ((v.vt & vb6_vtArray) && !v.parray) return NULL;
     if ((v.vt & vb6_vtArray) && v.parray) {
         return v.parray;
     }
@@ -576,6 +602,16 @@ void* vb6_VariantToObjectVal(vb6_VARIANT v) {
 // 对象照旧借用不计数 —— 与改前一字不差，见 vb6_Host_FromWinVariant。
 void vb6_VariantValueFree(vb6_VARIANT* v) {
     if (!v) return;
+    /* 账 §11.179 (第一百九十六刀): 1D 数组的**私有副本** (装到里时的 OWNED 标记)
+       随持有者一起走。借用档 (静态数组载体 / control array / COM 归化那一枚) 标记不同,
+       一个字节不动 —— 否则会把别人的描述符 free 掉。
+       ⚠ 必须先问 vt 的阵列位: x64 的 VARIANT 是个联合, `parray` 与 iVal/lVal 同槽,
+       非数组档的 parray 是**秩值本身** (VariantInt(7) 的 parray == 7), 直接当指针读就是 AV。 */
+    if ((v->vt & vb6_vtArray) && v->parray && vb6_SaIs1DOwned(v->parray)) {
+        void* dead = v->parray;
+        v->parray = NULL;
+        vb6_SafeArrayDestroy1D((vb6_SafeArray1D*)dead);
+    }
     if (v->vt == vb6_vtBSTR && v->bstrVal) {
         vb6_BSTR_Free(v->bstrVal);
         v->bstrVal = NULL;
@@ -594,6 +630,13 @@ void vb6_VariantValueFree(vb6_VARIANT* v) {
 void vb6_VariantValueCopy(vb6_VARIANT* dst, const vb6_VARIANT* src) {
     if (!dst || !src) return;
     *dst = *src;  // 浅拷贝
+    /* 账 §11.179 (第一百九十六刀): 数组档也要「值拷贝」—— 真机 M3 是 r1=11 / r2=77:
+       两枚 Variant 各持一份描述符, 写一边不动另一边。所以副本再拷一份 (带 OWNED 标记),
+       两边的销毁权各自独立。ND 仍借用 (与装箱口 vb6_VariantArrayCopy 同一道背账)。 */
+    if ((src->vt & vb6_vtArray) && src->parray && vb6_SaIs1D(src->parray)) {
+        vb6_SafeArray1D* c = vb6_SaClone1D((const vb6_SafeArray1D*)src->parray);
+        if (c) dst->parray = (struct vb6_SafeArray1D*)c;
+    }
     if (src->vt == vb6_vtBSTR && src->bstrVal) {
         dst->bstrVal = vb6_BSTR_FromBSTR(src->bstrVal);
     }
@@ -653,6 +696,7 @@ void vb6_VariantCopy(vb6_VARIANT* dst, const vb6_VARIANT* src) {
 // 对照: 同一份代码里的 m_Keys (String 数组) 走 vb6_BSTR_Assign 深拷贝, 所以它一直是对的。
 void vb6_VariantAssign(vb6_VARIANT* dst, vb6_VARIANT src) {
     if (!dst) return;
+    vb6_VariantClear(dst);
     vb6_VariantClear(dst);        /* 释放旧值 (BSTR / Dispatch / x86 DECIMAL) */
     vb6_VariantCopy(dst, &src);   /* *dst = src + BSTR 另分配 / Dispatch AddRef / x86 DECIMAL 另分配 */
 }
@@ -666,6 +710,11 @@ typedef struct vb6_ErrObject {
     int32_t number;
     BSTR description;
     BSTR source;
+    // §11.219 (第二百三十六刀): HelpFile / HelpContext 也是 Err 对象上真有的两格。
+    // 真机 .temp/k227p/P331：赋值能存能读（B1）、`Err.Raise` 缺参时保留（B2）、
+    // `Err.Clear` 才清（B3）、五参 `Err.Raise` 直接设这两格（B4）。
+    BSTR helpFile;
+    int32_t helpContext;
     // Fix <vbeclipse> 2026-10-06: Err.LastDllError 快照 —— DLL 调用返回那一刻的
     // GetLastError(), 由 vb6_ErrSetLastDllError 在调用点捕获; 访问 Err.LastDllError
     // 返回此快照, 而非访问那一刻的 GetLastError() (中间 RTL/打印会重置 last-error)。
@@ -736,7 +785,14 @@ void vb6_RestoreErrState(void) {
 // 状态 —— 这里不弹栈 (函数出口仍要 RestoreErrState 弹一次), 只把当前全局状态
 // 换成栈顶那份。改前发码是 `vb6_err_jmp_active = 0; vb6_error_jmp_set = 0;`,
 // 外层 setjmp 帧被一并作废 ⇒ 未处理错误直接 ExitProcess (JSonFast 第 5 按钮)。
+//
+// §11.229 (第二百四十七刀): 这个语句**也清 Err**。真机 P357 逐格读数:
+//   On Error Resume Next / Err.Raise 5 / On Error GoTo 0 ⇒
+//   Err.Number=0、Description=""、Source="" (A2/A3/A5), 与 Err.Clear 那格 (A7=0) 同值;
+//   Windows 自带 VBScript (err0.vbs) 同一段也是 A2=0。旧注释里“GoTo 0 不清”
+//   是拿 test_bstr_concat_scalar 的旧针脚当真机读数, 已按 P357 把该夹具改成 a=0。
 void vb6_ErrGoToZero(void) {
+    vb6_ErrClear();   /* §11.229: 真机 GoTo 0 之后 Err 全零 */
     vb6_err_resume_next = 0;
     if (vb6_err_stack_top > 0) {
         const vb6_ErrFrame* caller = &vb6_err_stack[vb6_err_stack_top - 1];
@@ -787,6 +843,8 @@ BSTR vb6_ErrDescription(void) { return vb6_err.description; }
 // 快照跨过一次 Clear 存活, 与 VB6 不符。
 void vb6_ErrClear(void) {
     vb6_err.number = 0; vb6_err.description = NULL; vb6_err.source = NULL;
+    // §11.219: 文档的属性表逐项列的就是 HelpContext 0 / HelpFile ""（见上面的注释）。
+    vb6_err.helpFile = NULL; vb6_err.helpContext = 0;
     vb6_err.lastDllError = 0;
     vb6_conv_fail_serial = -1;
 }
@@ -802,6 +860,17 @@ BSTR vb6_ErrSource(void) { return vb6_err.source; }
 // Fix <vbeclipse> 2026-10-06: Err.LastDllError 快照存取 (见 vb6_ErrObject.lastDllError)
 int32_t vb6_ErrLastDllError(void) { return vb6_err.lastDllError; }
 void vb6_ErrSetLastDllError(int32_t code) { vb6_err.lastDllError = code; }
+
+// §11.219 (第二百三十六刀): Err.HelpFile / Err.HelpContext 的读写两面。
+// 真机 .temp/k227p/P331: B1 赋值后能读、B2 `Err.Raise` 缺参保留、B3 `Err.Clear` 才清、
+// B6 只给 context 时 file 仍空、B8 运行期 13 之后只改 context 时号与另一格都不动。
+BSTR vb6_ErrHelpFile(void) { return vb6_err.helpFile; }
+int32_t vb6_ErrHelpContext(void) { return vb6_err.helpContext; }
+// 所有权与 Err.Source 那两枚同口径: 存真 BSTR 副本（宽字面量读侧会读成空串）。
+void vb6_ErrSetHelpFile(BSTR value) {
+    vb6_err.helpFile = value ? vb6_BSTR_FromStr(value) : NULL;
+}
+void vb6_ErrSetHelpContext(int32_t value) { vb6_err.helpContext = value; }
 
 // C30-11 第七十九刀 (§B227): 错误序号。VB6 的 On Error Resume Next 只中止**当前语句**，
 // 出错前已求值的保留、赋值不发生；C3 现在把转换失败之后的赋值照样执行 (n=0 / s="")。
@@ -826,16 +895,191 @@ int vb6_ArgConvertFailed(void) {
     return (vb6_conv_fail_serial >= 0 && vb6_conv_fail_serial == vb6_err_serial) ? 1 : 0;
 }
 
+// §11.217: Err.Source 的运行期真值（工程名）与内部占位符的判别都住这一处。
+// 播种由生成的入口点做（`vb6_SetErrSourceSeed(L"<.vbp Name>")`，见
+// cgen_base_generate_entry.inc 的 emitErrSourceSeed）；单文件编译不播种 ⇒ seed 为空，
+// 行为仍是旧口径（空串），不做任何猜测。
+// 所有权: **必须是真 BSTR** —— Err.Source 的读取侧按 BSTR 取长度前缀，直接存宽字符
+// 字面量会读到长度为 0（本刀实测：指针非空、打印却是空串）。所以 setter 当场拷一份，
+// 播种只发生在入口点一次，进程生命期不释放。
+static BSTR vb6_err_source_seed = NULL;
+
+void vb6_SetErrSourceSeed(const wchar_t* name) {
+    vb6_err_source_seed = (name && *name) ? vb6_BSTR_FromStr(name) : NULL;
+}
+
+// 两枚内部占位符（"VBA.Information" / "VBA.Conversion"）不是 VB6 的 Err.Source —— 比对只住这里。
+int vb6_ErrSourceIsInternal(BSTR src) {
+    if (!src) return 1;
+    return wcscmp(src, L"VBA.Information") == 0 || wcscmp(src, L"VBA.Conversion") == 0;
+}
+
+// 号 → 默认描述: 只在调用方没给描述时用（真机 E9 = 11/"Division by zero"）。
+// 表只登记**已经量过**的那几枚，没量的宁可留空 —— 编一句没读数的文本比空串更坏。
+// §11.222 (第二百四十刀): 表从 11 枚补到 **87 枚** —— 判据是真机一键扫出来的
+// (.temp/k230p/P335: For n = 1 To 4000: Err.Clear: Err.Raise n: ? Err.Description)：
+// 4000 个号里只有 87 个给的是自己的文本，其余一律 VB6 的兜底句。三条边缘读数 (.temp/k230p/P336/P337/P338):
+//   (a) 未登记的 1..65535 号 ⇒ "Application-defined or object-defined error"（不是空串）；
+//   (b) 负数号 ⇒ "Automation error"（P336 的 -1/-5、P337 的 H5）；
+//   (c) 号 = 0 或 > 65535 时 VB6 **不认这个 raise**，改报 5（P336 0/65536、P337 的 H1/H3），
+//       连显式描述的 s0/d0 也丢掉；先前那两格 help 值原样留着（P338 的 K1/K2/K3）。
+// 这些文本来自 VB6 运行期资源，是 en-US 的（CI 也是 en-US）；别的语言 VB6 会给别的文本，本表不追。
+BSTR vb6_ErrDefaultDescription(int32_t errNum) {
+    // (b) 负数号：VB6 把负数一律当 Automation 错误。
+    if (errNum < 0) return vb6_BSTR_FromStr(L"Automation error");
+    switch (errNum) {
+        case    3: return vb6_BSTR_FromStr(L"Return without GoSub");
+        case    5: return vb6_BSTR_FromStr(L"Invalid procedure call or argument");
+        case    6: return vb6_BSTR_FromStr(L"Overflow");
+        case    7: return vb6_BSTR_FromStr(L"Out of memory");
+        case    9: return vb6_BSTR_FromStr(L"Subscript out of range");
+        case   10: return vb6_BSTR_FromStr(L"This array is fixed or temporarily locked");
+        case   11: return vb6_BSTR_FromStr(L"Division by zero");
+        case   13: return vb6_BSTR_FromStr(L"Type mismatch");
+        case   14: return vb6_BSTR_FromStr(L"Out of string space");
+        case   16: return vb6_BSTR_FromStr(L"Expression too complex");
+        case   17: return vb6_BSTR_FromStr(L"Can't perform requested operation");
+        case   18: return vb6_BSTR_FromStr(L"User interrupt occurred");
+        case   20: return vb6_BSTR_FromStr(L"Resume without error");
+        case   28: return vb6_BSTR_FromStr(L"Out of stack space");
+        case   35: return vb6_BSTR_FromStr(L"Sub or Function not defined");
+        case   47: return vb6_BSTR_FromStr(L"Too many DLL application clients");
+        case   48: return vb6_BSTR_FromStr(L"Error in loading DLL");
+        case   49: return vb6_BSTR_FromStr(L"Bad DLL calling convention");
+        case   51: return vb6_BSTR_FromStr(L"Internal error");
+        case   52: return vb6_BSTR_FromStr(L"Bad file name or number");
+        case   53: return vb6_BSTR_FromStr(L"File not found");
+        case   54: return vb6_BSTR_FromStr(L"Bad file mode");
+        case   55: return vb6_BSTR_FromStr(L"File already open");
+        case   57: return vb6_BSTR_FromStr(L"Device I/O error");
+        case   58: return vb6_BSTR_FromStr(L"File already exists");
+        case   59: return vb6_BSTR_FromStr(L"Bad record length");
+        case   61: return vb6_BSTR_FromStr(L"Disk full");
+        case   62: return vb6_BSTR_FromStr(L"Input past end of file");
+        case   63: return vb6_BSTR_FromStr(L"Bad record number");
+        case   67: return vb6_BSTR_FromStr(L"Too many files");
+        case   68: return vb6_BSTR_FromStr(L"Device unavailable");
+        case   70: return vb6_BSTR_FromStr(L"Permission denied");
+        case   71: return vb6_BSTR_FromStr(L"Disk not ready");
+        case   74: return vb6_BSTR_FromStr(L"Can't rename with different drive");
+        case   75: return vb6_BSTR_FromStr(L"Path/File access error");
+        case   76: return vb6_BSTR_FromStr(L"Path not found");
+        case   91: return vb6_BSTR_FromStr(L"Object variable or With block variable not set");
+        case   92: return vb6_BSTR_FromStr(L"For loop not initialized");
+        case   93: return vb6_BSTR_FromStr(L"Invalid pattern string");
+        case   94: return vb6_BSTR_FromStr(L"Invalid use of Null");
+        case   96: return vb6_BSTR_FromStr(L"Unable to sink events of object because the object is already firing events to the maximum number of event receivers that it supports");
+        case   97: return vb6_BSTR_FromStr(L"Can not call friend function on object which is not an instance of defining class");
+        case   98: return vb6_BSTR_FromStr(L"A property or method call cannot include a reference to a private object, either as an argument or as a return value");
+        case  321: return vb6_BSTR_FromStr(L"Invalid file format");
+        case  322: return vb6_BSTR_FromStr(L"Can't create necessary temporary file");
+        case  325: return vb6_BSTR_FromStr(L"Invalid format in resource file");
+        case  380: return vb6_BSTR_FromStr(L"Invalid property value");
+        case  381: return vb6_BSTR_FromStr(L"Invalid property array index");
+        case  382: return vb6_BSTR_FromStr(L"Set not supported at runtime");
+        case  383: return vb6_BSTR_FromStr(L"Set not supported (read-only property)");
+        case  385: return vb6_BSTR_FromStr(L"Need property array index");
+        case  387: return vb6_BSTR_FromStr(L"Set not permitted");
+        case  393: return vb6_BSTR_FromStr(L"Get not supported at runtime");
+        case  394: return vb6_BSTR_FromStr(L"Get not supported (write-only property)");
+        case  422: return vb6_BSTR_FromStr(L"Property not found");
+        case  423: return vb6_BSTR_FromStr(L"Property or method not found");
+        case  424: return vb6_BSTR_FromStr(L"Object required");
+        case  429: return vb6_BSTR_FromStr(L"ActiveX component can't create object");
+        case  430: return vb6_BSTR_FromStr(L"Class does not support Automation or does not support expected interface");
+        case  432: return vb6_BSTR_FromStr(L"File name or class name not found during Automation operation");
+        case  438: return vb6_BSTR_FromStr(L"Object doesn't support this property or method");
+        case  440: return vb6_BSTR_FromStr(L"Automation error");
+        case  442: return vb6_BSTR_FromStr(L"Connection to type library or object library for remote process has been lost. Press OK for dialog to remove reference.");
+        case  443: return vb6_BSTR_FromStr(L"Automation object does not have a default value");
+        case  445: return vb6_BSTR_FromStr(L"Object doesn't support this action");
+        case  446: return vb6_BSTR_FromStr(L"Object doesn't support named arguments");
+        case  447: return vb6_BSTR_FromStr(L"Object doesn't support current locale setting");
+        case  448: return vb6_BSTR_FromStr(L"Named argument not found");
+        case  449: return vb6_BSTR_FromStr(L"Argument not optional");
+        case  450: return vb6_BSTR_FromStr(L"Wrong number of arguments or invalid property assignment");
+        case  451: return vb6_BSTR_FromStr(L"Property let procedure not defined and property get procedure did not return an object");
+        case  452: return vb6_BSTR_FromStr(L"Invalid ordinal");
+        case  453: return vb6_BSTR_FromStr(L"Specified DLL function not found");
+        case  454: return vb6_BSTR_FromStr(L"Code resource not found");
+        case  455: return vb6_BSTR_FromStr(L"Code resource lock error");
+        case  457: return vb6_BSTR_FromStr(L"This key is already associated with an element of this collection");
+        case  458: return vb6_BSTR_FromStr(L"Variable uses an Automation type not supported in Visual Basic");
+        case  459: return vb6_BSTR_FromStr(L"Object or class does not support the set of events");
+        case  460: return vb6_BSTR_FromStr(L"Invalid clipboard format");
+        case  461: return vb6_BSTR_FromStr(L"Method or data member not found");
+        case  462: return vb6_BSTR_FromStr(L"The remote server machine does not exist or is unavailable");
+        case  463: return vb6_BSTR_FromStr(L"Class not registered on local machine");
+        case  481: return vb6_BSTR_FromStr(L"Invalid picture");
+        case  482: return vb6_BSTR_FromStr(L"Printer error");
+        case  735: return vb6_BSTR_FromStr(L"Can't save file to TEMP");
+        case  744: return vb6_BSTR_FromStr(L"Search text not found");
+        case  746: return vb6_BSTR_FromStr(L"Replacements too long");
+        default:  return vb6_BSTR_FromStr(L"Application-defined or object-defined error");
+    }
+}
+
+// §11.223 (第二百四十一刀): `Error(n)` 函数面 —— 与 `Err.Raise` 的默认描述同一位主人，
+// 但**三条规则不一样**，所以不能直接拿 vb6_ErrDefaultDescription 的入参档当号：
+// 真机 .temp/k231p/P340..P346 (VB6Mini):
+//   · `Error(0)` = **vbNullString**（StrPtr=0，P341 W1），不是空 BSTR；
+//   · 负数号一律兑底句 —— 注意**不是** `Err.Raise -1` 那枚 "Automation error"（P340 V4）；
+//   · 正数 1..65535 查表；**`Error(65536)` 及以上报 6 (Overflow)**，而 `Err.Raise 65536` 报 5 ——
+//     两个面各自一道门（P345 Z5/Z6/Z7、P341 W2）；
+//   · 参数先按 VB6 的 CLng 语义收（银行家舍入：11.6→12、11.4→11、0.5→0；
+//     "11"→11、"abc"/""→13；Null→94；Empty→0），见 P340 V5/V9、P343、P346 T4..T9。
+BSTR vb6_ErrorFunc(int32_t n) {
+    // 号的到达方式也是量过的：真机 `Error("abc")` 报 13、`Error(Null)` 报 94、`Error(Empty)` = 0，
+    // 而 `Error(11.6)` = 12 —— 这就是 VB6 的 `CLng` 那一套，所以直接问 vb6_CLngV，
+    // 不在这里自己写一遍字符串解析/判空。
+    // 号已由发码站按 VB6 的 CLng 语义收好（见 cgen_expr_call_builtin_pre.inc）。
+    if (n == 0) return NULL;
+    if (n < 0) return vb6_BSTR_FromStr(L"Application-defined or object-defined error");
+    if (n > 65535) { vb6_ErrRaise(6, NULL, NULL); return NULL; }
+    return vb6_ErrDefaultDescription(n);
+}
+
 void vb6_ErrRaise(int32_t errNum, BSTR source, BSTR description) {
     ++vb6_err_serial;
     vb6_err.number = errNum;
+    // §11.217 (第二百三十四刀): 真机 .temp/k225p/P329 的 E7/E9 —— `n = CLng(v)`（13）与
+    // `d = 1 / 0`（11）之后 `Err.Source` 都是 **工程名**（"P329"），而不是 C3 内部那两枚
+    // "VBA.Information"/"VBA.Conversion" 占位符（那是写给人看的位置标签，从来不是 VB6 的
+    // Err.Source）。口径：NULL 与那两枚内部串都算「运行期错误」⇒ 用播种的工程名；
+    // 用户 `Err.Raise n, src, desc` 给的 src 一律原样保留（E3 = [mySrc]）。
+    // §11.218 (第二百三十五刀): 真机 .temp/k226p/P330 的 A2/A9 —— `Err.Raise 5`（省掉 source 与
+    // description）**不会清掉**已经存在的那两格：A2 读到 [s1]/[d1]（前面刚赋过），A9 读到
+    // [P330]/[x]（source 空 ⇒ 补工程名，description 非空 ⇒ 保留）。所以「缺参」不是「清空」，
+    // 而是「没有值时才补」：source 空 ⇒ 工程名，description 空 ⇒ 号对应的默认文本。
+    // 内部 raise（传了 VBA.* 位置标签的那一族）不算「缺参」：它是一次新的运行期错误，
+    // source 照旧翻成工程名，description 走默认表。
+    const int sourceMissing = (source == NULL);
+    if (sourceMissing) {
+        source = (vb6_err.source && *vb6_err.source) ? vb6_err.source : vb6_err_source_seed;
+    } else if (vb6_ErrSourceIsInternal(source)) {
+        source = vb6_err_source_seed;
+    }
     vb6_err.source = source;
+    // §11.217 第二半: 真机 E9 的 Description 是 "Division by zero"，而
+    // vb6_ErrRaiseNumber(11) 以前交的是 NULL ⇒ Err.Description 空串。号与描述属于同一个
+    // 权威，所以描述表也住这一处: 调用方给了就一字不改，没给才查表（表里没有就留空）。
+    if (!description) {
+        description = (sourceMissing && vb6_err.description && *vb6_err.description)
+                          ? vb6_err.description
+                          : vb6_ErrDefaultDescription(errNum);
+    }
     vb6_err.description = description;
-    if (vb6_err_resume_next) return;
+    // 第一百九十三刀 (§11.176): Resume Next 不再「就地返回」。
+    //   真机的 A5 读数（.temp/k191p/p217.txt）是 `Call PEscape` 之后 `hits` **不动** ——
+    //   raise 一发生，被调方的剩余语句与调用方这条语句**都不再执行**，控制流直接落到
+    //   最近的 Resume Next 帧（安装者可能是调用方，不一定是 raise 发生的那一层）。
+    //   所以这里先走 longjmp（帧由发码侧的 On Error Resume Next 装好），没帧才回到旧的
+    //   就地返回（比如只是一堆 RTL 内部 raise、外层还没装过帧）。
     if (vb6_err_jmp_active && vb6_error_jmp_set && vb6_error_jmp_ptr) {
         vb6_err_in_handler = 1;
         longjmp(*vb6_error_jmp_ptr, errNum);
     }
+    if (vb6_err_resume_next) return;
     // 未处理错误: 显示消息并退出
     // 定位调用点用: C3_COM_TRACE 下打印返回地址 (RVA 可对 -g 产出的 .map 符号化)
     if (GetEnvironmentVariableA("C3_COM_TRACE", NULL, 0) > 0) {
@@ -857,6 +1101,38 @@ void vb6_ErrRaise(int32_t errNum, BSTR source, BSTR description) {
 
 void vb6_ErrRaiseNumber(int32_t errNum) {
     vb6_ErrRaise(errNum, NULL, NULL);
+}
+
+// §11.219 (第二百三十六刀): VB6 的 `Err.Raise` 是**五**参（number, source, description,
+// helpfile, helpcontext）。真机 .temp/k227p/P331 的 B4 `Err.Raise 5,"s1","d1","hf",7`
+// 之后读回 [hf]/7，而 B2 省略后两参时保留已存的 h1/42。
+// 三参那一枚一字不动（仓里 34 处 raise 站点都走它），五参这一层只补最后两格：
+// ⚠ 两格必须在调用 vb6_ErrRaise **之前**写 —— 它会 longjmp（有帧时下面一行永远跑不到）。
+// 口径：helpFile 非 NULL 才写，helpContext 非 0 才写（缺参 = 保留旧值）。
+void vb6_ErrRaiseEx(int32_t errNum, BSTR source, BSTR description, BSTR helpFile,
+                    int32_t helpContext) {
+    // §11.222 (第二百四十刀): `Err.Raise` 的号先过一道门，而且必须在写任何一格**之前**。
+    // 真机 .temp/k230p/P338 的 K1/K2/K3：非法号（0 或 > 65535）时 VB6 改报 5 ——
+    // 号与描述都换成 5 那一套（连显式给的 d0 也丢），而先前存的 help 两格**原样留着**
+    // （K2 给的 hf2/99 不生效，读回仍是旧的 hf1/88）。所以这里只接一次新 raise 5、直接返回，
+    // 三个写入都不做。
+    if (errNum == 0 || errNum > 65535) { vb6_ErrRaise(5, NULL, NULL); return; }
+    if (helpFile) vb6_err.helpFile = vb6_BSTR_FromStr(helpFile);
+    if (helpContext != 0) vb6_err.helpContext = helpContext;
+    vb6_ErrRaise(errNum, source, description);
+}
+
+// §11.218 (第二百三十五刀): `Err.Source = v` / `Err.Description = v` 的写面。
+// 真机 .temp/k226p/p330.txt 的 A1/A4/A5/A7/A10: 赋值只动那一格文本，`Err.Number` **不动**
+// （A1/A4-A7/A10 的号仍是 0，A8 赋描述之后号仍是 13），`Err.Clear` 才把两格一起清掉。
+// 所有权: 与 vb6_ErrRaise 同口径 —— 存一份**真 BSTR**（读侧按 BSTR 取长度，宽字面量会读成
+// 空串，§11.217 实测）。旧的副本不释放: 与 raise 站点造 BSTR 一样属于既有口径，本刀不另造一格。
+void vb6_ErrSetSource(BSTR value) {
+    vb6_err.source = value ? vb6_BSTR_FromStr(value) : NULL;
+}
+
+void vb6_ErrSetDescription(BSTR value) {
+    vb6_err.description = value ? vb6_BSTR_FromStr(value) : NULL;
 }
 
 // Task #44 (SSTabEx): VB6 '/' 与 Mod 的零除数语义是运行期错误 11 ("Division by zero"),
@@ -993,7 +1269,29 @@ static int32_t vb6_VarIsNumber(vb6_VARIANT* v) {
 
 /* 返回 a 相对 b 的次序: -1 / 0 / 1。六个比较出口共用这一份, 不留第二条口径。 */
 static int vb6_VarCmpOrder(vb6_VARIANT* a, vb6_VARIANT* b) {
+    /* §11.191 (第二百零八刀): 两处补档, 都来自真机 `.temp/k208p/p249.txt`:
+       · **Null 参与比较** —— VB6 的结果是 Null, 六个出口全假 (Z5: `d > Null` 答 0、Err=0)。
+         旧实现把 Null 按 0 解包 ⇒ `d > Null` 答真。用 2 表示“无序”, 下面六个出口各自
+         把它当假 (Ne 也算假 —— 否则 `<>` 会反着开口)。
+       · **VT_DATE 与文本** —— 文本按**日期**解析再比序列 (Z1/Z2/Z8 真机为真), 不是
+         “数值恒小于串”; 解析不了时 VB6 答假且**不报错** (Z4), 所以走静默解析。 */
+    if ((a && a->vt == (vb6_vartype)VT_NULL) || (b && b->vt == (vb6_vartype)VT_NULL))
+        return 2;
     int as = vb6_VarIsString(a), bs = vb6_VarIsString(b);
+    int ad = (a && a->vt == (vb6_vartype)vb6_vtDate);
+    int bd = (b && b->vt == (vb6_vartype)vb6_vtDate);
+    if (ad && bs) {
+        double dv = 0.0;
+        if (!vb6_TryDateValQuiet(b->bstrVal, &dv)) return 2;
+        double da = vb6_VarToDouble_internal(a);
+        return da < dv ? -1 : (da > dv ? 1 : 0);
+    }
+    if (bd && as) {
+        double dv = 0.0;
+        if (!vb6_TryDateValQuiet(a->bstrVal, &dv)) return 2;
+        double db = vb6_VarToDouble_internal(b);
+        return dv < db ? -1 : (dv > db ? 1 : 0);
+    }
     int ae = a && a->vt == (vb6_vartype)VT_EMPTY;
     int be = b && b->vt == (vb6_vartype)VT_EMPTY;
     if (as && (bs || be)) {
@@ -1008,18 +1306,17 @@ static int vb6_VarCmpOrder(vb6_VARIANT* a, vb6_VARIANT* b) {
         return c < 0 ? -1 : (c > 0 ? 1 : 0);
     }
     if (as && vb6_VarIsNumber(b)) return 1;   /* 数值 < 字符串 */
-    if (bs && vb6_VarIsNumber(a)) return -1;
-    double da = vb6_VarToDouble_internal(a);
+    if (bs && vb6_VarIsNumber(a)) return -1;    double da = vb6_VarToDouble_internal(a);
     double db = vb6_VarToDouble_internal(b);
     return da < db ? -1 : (da > db ? 1 : 0);
 }
 
-int32_t vb6_VarCmpEq(vb6_VARIANT* a, vb6_VARIANT* b) { return vb6_VarCmpOrder(a, b) == 0 ? -1 : 0; }
-int32_t vb6_VarCmpNe(vb6_VARIANT* a, vb6_VARIANT* b) { return vb6_VarCmpOrder(a, b) != 0 ? -1 : 0; }
-int32_t vb6_VarCmpLt(vb6_VARIANT* a, vb6_VARIANT* b) { return vb6_VarCmpOrder(a, b) <  0 ? -1 : 0; }
-int32_t vb6_VarCmpGt(vb6_VARIANT* a, vb6_VARIANT* b) { return vb6_VarCmpOrder(a, b) >  0 ? -1 : 0; }
-int32_t vb6_VarCmpLe(vb6_VARIANT* a, vb6_VARIANT* b) { return vb6_VarCmpOrder(a, b) <= 0 ? -1 : 0; }
-int32_t vb6_VarCmpGe(vb6_VARIANT* a, vb6_VARIANT* b) { return vb6_VarCmpOrder(a, b) >= 0 ? -1 : 0; }
+int32_t vb6_VarCmpEq(vb6_VARIANT* a, vb6_VARIANT* b) { int o = vb6_VarCmpOrder(a, b); return o == 0 ? -1 : 0; }
+int32_t vb6_VarCmpNe(vb6_VARIANT* a, vb6_VARIANT* b) { int o = vb6_VarCmpOrder(a, b); return (o == 0 || o == 2) ? 0 : -1; }
+int32_t vb6_VarCmpLt(vb6_VARIANT* a, vb6_VARIANT* b) { int o = vb6_VarCmpOrder(a, b); return o == -1 ? -1 : 0; }
+int32_t vb6_VarCmpGt(vb6_VARIANT* a, vb6_VARIANT* b) { int o = vb6_VarCmpOrder(a, b); return o == 1 ? -1 : 0; }
+int32_t vb6_VarCmpLe(vb6_VARIANT* a, vb6_VARIANT* b) { int o = vb6_VarCmpOrder(a, b); return (o == -1 || o == 0) ? -1 : 0; }
+int32_t vb6_VarCmpGe(vb6_VARIANT* a, vb6_VARIANT* b) { int o = vb6_VarCmpOrder(a, b); return (o == 0 || o == 1) ? -1 : 0; }
 
 /* Select Case 专用次序: 标签是**静态类型**的字面量时, 真 VB6 把主语先换成标签那一档再比
    —— 与二进制比较那套"数值恒小于字符串"是两条口径 (实测 VB6 /make, 2026-11-07):
@@ -1065,15 +1362,23 @@ void vb6_RaiseError(int32_t errNum, BSTR description) {
     // 语句级守卫那里**一律不可见** ⇒ 语句照样把 0 写进目标。真机口径一成不变：报错即中止语句。
     ++vb6_err_serial;
     vb6_err.number = errNum;
+    // §11.217 (第二百三十四刀): 与 vb6_ErrRaise 同一口径 —— 运行期报错的 Err.Source 是
+    // **工程名**（真机 .temp/k225p/P329 的 E7 `n = CLng("x")` = 13/[P329]、
+    // E9 `d = 1 / 0` = 11/[P329]）。这一枚以前根本不碰 source ⇒ 读回空串。
+    vb6_err.source = vb6_err_source_seed;
     vb6_err.description = description;
-    if (vb6_err_resume_next) {
-        // On Error Resume Next: 忽略错误, 继续执行
-        return;
-    }
+    // 第一百九十五刀 (§11.178): 与 vb6_ErrRaise 同口径 —— **有帧就先 longjmp**。
+    //   以前这里先问 resume_next、答 yes 就就地 return，于是溢出这种走本函数报的错误
+    //   （vb6_OvfChk ⇒ RaiseError(6)）在 Resume Next 下只改 Err、语句照样完成：
+    //   真机 `r(0) = 300`（r 是 Byte() 数组）是 err 6 且**元素不动**，C3 把 44 写了进去
+    //   （.temp/k195p/P227.bas 的 X1/X3）。语句级中止的判据是帧，不是 resume 标志。
     if (vb6_err_jmp_active && vb6_error_jmp_set && vb6_error_jmp_ptr) {
-        // On Error GoTo label: longjmp 跳到 setjmp 点
         vb6_err_in_handler = 1;  // P14.1.2: 标记进入错误处理器
         longjmp(*vb6_error_jmp_ptr, errNum);
+    }
+    if (vb6_err_resume_next) {
+        // On Error Resume Next: 忽略错误, 继续执行 (无帧可跳卜时才会走到这里)
+        return;
     }
     // 未设置错误处理: 只要有**可写的 std 句柄** (控制台 / 管道 / 文件) 就写 stderr, 只有句柄都不可用
     // (从资源管理器双击起的 GUI 程序) 才弹 VB6 风格对话框。

@@ -9,7 +9,9 @@
 # 规则 (改坏了会红, 不是装饰):
 #   S1  取整出口只有一枚: vb6_FltToLng 在 src/rtl 里恰好定义一次，在 vb6rtl_builtin.h 里声明一次
 #   S2  半值取偶那一位也只许有一处: `((int64_t)f & 1) == 0` 在 src/rtl 里恰好 1 次，且住在
-#       vb6_FltToLng 体内; 旧的 `(int64_t)round(` 形必须为 0 (它现在是半个答案: 半值向外)。
+#       「半到偶」的唯一主人 vb6_RoundHalfEven 体内（第二百二十三刀把身子从 vb6_FltToLng
+#       提到这里，Round 也问它）; vb6_FltToLng 必须只委托一次；旧的 `(int64_t)round(` 形
+#       必须为 0 (它现在是半个答案: 半值向外)。
 #       (Fix 431 把这里从 round() 改成 floor + 奇偶判定 —— 银行家舍入, 见 vb6rtl_conv.c 那条)
 #       (改前 vb6_CInt / vb6_CLng 各抄了一遍 —— 那正是"两个答案"的另一半)
 #   S3  显式转换与隐式赋值同源: vb6_CInt / vb6_CLng 的体内必须调 vb6_FltToLng (两处)
@@ -119,8 +121,14 @@ if ($roundCount -ne 0) {
 $mHelp = [regex]::Match($convText, 'int64_t\s+vb6_FltToLng\s*\([^)]*\)\s*\{[\s\S]*?\}')
 if (-not $mHelp.Success) {
     $bad += "S2 helper body not found in vb6rtl_conv.c"
-} elseif (@([regex]::Matches($mHelp.Value, $evenTag)).Count -ne 1) {
-    $bad += "S2 the one half-even tie-break is not inside vb6_FltToLng's body"
+} elseif (@([regex]::Matches($mHelp.Value, 'vb6_RoundHalfEven\(')).Count -ne 1) {
+    $bad += "S2 vb6_FltToLng no longer delegates to vb6_RoundHalfEven exactly once"
+}
+$mEven = [regex]::Match($convText, 'double\s+vb6_RoundHalfEven\s*\([^)]*\)\s*\{[\s\S]*?\n\}')
+if (-not $mEven.Success) {
+    $bad += "S2 vb6_RoundHalfEven body not found in vb6rtl_conv.c"
+} elseif (@([regex]::Matches($mEven.Value, $evenTag)).Count -ne 1) {
+    $bad += "S2 the one half-even tie-break is not inside vb6_RoundHalfEven's body"
 }
 
 # ---- S3: CLng / CInt 同源 ----
@@ -222,8 +230,938 @@ if ($nOtherAsk -ne 0) {
     $bad += ("S8 narrowTargetTypeOf consumed outside cgen_util_type.cpp: " + $nOtherAsk + " site(s)")
 }
 
+# ---- S9: Round 的口径 = 半到偶 + 位域 [0,22] (账 §11.206 第二百二十三刀) ----
+# 真机 .temp/k223p/P290..P296: 平局往偶、位域外 5、且 2.675→2.68 与 1.005→1 两枚读数
+# 只有在「先乘再半到偶」下才能同时成立（十进制串取整会把 1.005 打成 1.01）。
+$roundDef = @([regex]::Matches((Get-CodeText $conv), 'double\s+vb6_RoundHalfEven\s*\(')).Count
+if ($roundDef -ne 1) { $bad += ("S9 vb6_RoundHalfEven definitions in vb6rtl_conv.c = " + $roundDef + " (want 1)") }
+$roundDecl = @([regex]::Matches((Get-CodeText $hdr), 'double\s+vb6_RoundHalfEven\s*\(\s*double\s+x\s*\)\s*;')).Count
+if ($roundDecl -ne 1) { $bad += ("S9 vb6_RoundHalfEven declaration = " + $roundDecl + " (want 1)") }
+$roundUse = 0
+foreach ($f in Get-SrcFiles $rtlDir) {
+    if ($f.Extension -ne ".c") { continue }   # 头里的声明单算，不混进站点普查
+    $roundUse += @([regex]::Matches((Get-CodeText $f.FullName), 'vb6_RoundHalfEven\(')).Count
+}
+if ($roundUse -ne 3) { $bad += ("S9 vb6_RoundHalfEven sites in .c = " + $roundUse + " (want 3 = def + FltToLng + Round)") }
+$mRound = [regex]::Match((Get-CodeText $conv), 'double\s+vb6_Round\s*\(\s*double\s+x[^)]*\)\s*\{[\s\S]*?\n\}')
+if (-not $mRound.Success) {
+    $bad += "S9 vb6_Round body not found"
+} else {
+    if (@([regex]::Matches($mRound.Value, 'decimals\s*<\s*0\s*\|\|\s*decimals\s*>\s*22')).Count -ne 1) {
+        $bad += "S9 vb6_Round no longer gates numdecimalplaces to 0..22 with error 5"
+    }
+    if (@([regex]::Matches($mRound.Value, 'vb6_ErrRaiseNumber\s*\(\s*5\s*\)')).Count -ne 1) {
+        $bad += "S9 vb6_Round does not raise error 5 outside 0..22"
+    }
+    if (@([regex]::Matches($mRound.Value, '(?<!_)\bround\s*\(')).Count -ne 0) {
+        $bad += "S9 vb6_Round calls round() again (half-away-from-zero is the old answer)"
+    }
+}
+$runnerText = [System.IO.File]::ReadAllText((Join-Path $root "tests\run_tests.ps1"))
+$b230Cells = @([regex]::Matches($runnerText, 'b230_round_banker\\B230Res\.vbp')).Count
+if ($b230Cells -ne 2) { $bad += ("S9 b230 round-banker run cells = " + $b230Cells + " (want 2 = x64 + x86)") }
+
+# ---- S10: Hex/Oct 的实参收窄 = CLng 那一档 (账 §11.209 第二百二十六刀) ----
+# 真机 .temp/k225p/P305+306: Hex(44259.62)=ACE4 / Hex(1.5)=2 / Hex("2.5")=2 /
+# Hex(2147483647.6)=Error 6。改前 C 在 int32_t 边界上隐式截断 ⇒ ACE3 / 1 / 指针值 / 饱和值。
+# 判据两条：
+#  (a) 收窄住**调用站**恰一处，且问的是静态档位 (inferExprType) 而不是文本前缀 ——
+#      文本判据在 §11.208 刚量过一次失效（包一层 Borrow 就永远对不上）；
+#      四个浮点形档 (Single/Double/Date/Currency) + String 五档都得在。
+#  (b) RTL 那边不许另开一条路：vb6_Hex / vb6_Oct 的形参仍是 int32_t（收窄是调用方的事），
+#      而取整那一份答案仍只有 vb6_FltToLng → vb6_RoundHalfEven 一条链（S1/S2/S3 已钉）。
+$argtypeRel = "src\backend\detail\expr\cgen_expr_call_builtin_argtype.inc"
+$argtype = Join-Path $root $argtypeRel
+if (-not (Test-Path $argtype)) {
+    $bad += "S10 cgen_expr_call_builtin_argtype.inc not found"
+} else {
+    $atText = Get-CodeText $argtype
+    $nNarrow = @([regex]::Matches($atText, 'const Vb6Type t209 = inferExprType')).Count
+    if ($nNarrow -ne 1) { $bad += ("S10 the Hex/Oct narrowing station = " + $nNarrow + " (want 1)") }
+    foreach ($t in @('Vb6Type::Single', 'Vb6Type::Double', 'Vb6Type::Date', 'Vb6Type::Currency', 'Vb6Type::String')) {
+        if ($atText -notmatch [regex]::Escape($t)) { $bad += ("S10 the narrowing station no longer gates " + $t) }
+    }
+    if ($atText -notmatch 'inferExprType\(\*node\.positional\[0\]\)') {
+        $bad += "S10 the narrowing station no longer asks inferExprType (text matching is the §11.208 failure mode)"
+    }
+    if (@([regex]::Matches($atText, 'vb6_CLng\(')).Count -ne 2) {
+        $bad += "S10 the narrowing station must ship exactly two vb6_CLng outlets (String via vb6_NumVal, float via direct)"
+    }
+}
+$conv10 = Get-CodeText $conv
+if ($conv10 -notmatch 'BSTR vb6_Hex\(int32_t n\)') {
+    $bad += "S10 vb6_Hex no longer takes int32_t -- the narrow must stay at the call site"
+}
+if ($conv10 -notmatch 'BSTR vb6_Oct\(int32_t n\)') {
+    $bad += "S10 vb6_Oct no longer takes int32_t -- the narrow must stay at the call site"
+}
+$b233Cells = @([regex]::Matches($runnerText, 'b233_hex_oct_narrow\\B233Res\.vbp')).Count
+if ($b233Cells -ne 2) { $bad += ("S10 b233 hex/oct run cells = " + $b233Cells + " (want 2 = x64 + x86)") }
+
+# ---- S11: Hex/Oct 的答案宽度跟载体档走 (账 §11.210 第二百二十七刀) ----
+# 真机 .temp/k225p/P308/P310：Hex(CByte(255))="FF" / Hex(CInt(-1))="FFFF" /
+# Hex(True)="FFFF" / Hex(CLng(-1))="FFFFFFFF"；正值不补零 ⇒ 宽度只体现在负值的二补码上。
+# 三条规则：
+#  (a) 宽度表只许一张：vb6_HexMaskOf 定义 1 处，且它认 Byte/Integer/Boolean 三档；
+#      进制格式化（%X / %o）各只许 1 处 —— 多一处就是另一份答案。
+#  (b) 静态档由发码选名字（*Int/*Byte），变体档由 vt 选（vb6_HexW/Slot），两条共一张表。
+#  (c) 字符串上下文与变体上下文**同一个发射形状**（HexSlot），所以两个装箱站
+#      （mathNullFamilyV / boxToVariant 的 k64 表）都必须认得它 —— 否则 Null 会丢
+#      （真机 P310 Z2：IsNull(Hex(Null))=True，而 HexSlot 在串上下文必须给空串 Z1）。
+$conv11 = Get-CodeText $conv
+$maskDef = @([regex]::Matches($conv11, 'static uint32_t vb6_HexMaskOf\s*\(\s*int32_t vartype\s*\)')).Count
+if ($maskDef -ne 1) { $bad += ("S11 vb6_HexMaskOf definitions = " + $maskDef + " (want 1)") }
+foreach ($vt in @('vb6_vtByte', 'vb6_vtInteger', 'vb6_vtBoolean')) {
+    $m = [regex]::Match($conv11, 'static uint32_t vb6_HexMaskOf[\s\S]*?\n\}')
+    if (-not $m.Success -or $m.Value -notmatch [regex]::Escape($vt)) {
+        $bad += ("S11 the width table no longer gates " + $vt)
+    }
+}
+$nX = @([regex]::Matches($conv11, 'swprintf\(buf, 16, L"%X"')).Count
+$nO = @([regex]::Matches($conv11, 'swprintf\(buf, 16, L"%o"')).Count
+if ($nX -ne 1) { $bad += ("S11 %X formatters = " + $nX + " (want 1 = the only hex outlet)") }
+if ($nO -ne 1) { $bad += ("S11 %o formatters = " + $nO + " (want 1 = the only octal outlet)") }
+$slotNull = @([regex]::Matches($conv11, 'BSTR vb6_HexSlot\(vb6_VARIANT v\) \{[\s\S]{0,400}?vb6_vtNull')).Count
+if ($slotNull -lt 1) { $bad += "S11 vb6_HexSlot no longer maps Null to the empty string (oracle P310 Z1)" }
+if ($conv11 -notmatch 'vb6_VariantString\(vb6_HexSlot\(v\)\)') {
+    $bad += "S11 vb6_HexV no longer delegates to vb6_HexSlot (one width table, two consumers)"
+}
+$ctrl11 = Get-CodeText (Join-Path $root "src\backend\cgen_util_ctrl.cpp")
+$nSlotBox = @([regex]::Matches($ctrl11, 'splitOneArgSlotCall\(cExpr, "vb6_HexSlot\(')).Count
+if ($nSlotBox -ne 2) { $bad += ("S11 HexSlot recognised by boxing stations = " + $nSlotBox + " (want 2 = boxToVariant + mathNullFamilyV)") }
+$argtype11 = Get-CodeText $argtype
+if (@([regex]::Matches($argtype11, 'callee \+= "Byte"')).Count -ne 1) {
+    $bad += "S11 the Byte-width outlet selection is gone (Hex(CByte(255)) must answer FF)"
+}
+if (@([regex]::Matches($argtype11, 'callee \+= "Int"')).Count -ne 1) {
+    $bad += "S11 the Integer-width outlet selection is gone (Hex(CInt(-1)) must answer FFFF)"
+}
+if ($argtype11 -notmatch 'isNarrowIntExpr\(node\.positional\[0\]\.get\(\)\)') {
+    $bad += "S11 the Integer-width branch no longer asks isNarrowIntExpr (Integer vars answer Long in inferExprType)"
+}
+$b234Cells = @([regex]::Matches($runnerText, 'b234_hex_oct_width\\B234Res\.vbp')).Count
+if ($b234Cells -ne 2) { $bad += ("S11 b234 hex/oct width run cells = " + $b234Cells + " (want 2 = x64 + x86)") }
+
+# ---- S12: Sgn 的变体门是严格入口 (账 §11.211 第二百二十八刀) ----
+# 真机 .temp/k225p/P313：Sgn(Null) = 94（目标不动）、Sgn("")/Sgn("x") = 13、Sgn("2.5") = 1、
+# Sgn(Empty) = 0；而 Abs/Int/Fix(Null) = **Null**（P314 K2/K3）—— 两族口径相反，
+# 所以 Sgn 没有 *V 出口，发码位上也不许再出现宽松的 VariantToDouble。
+# 判据三条：
+#  (a) 发码站必须把 Sgn 整只槽那一形改道到 vb6_DblStrict 恰 1 处；
+#  (b) Sgn 不许出现在 nullFamilyVExit 的 *V 名单里（无变体位）；
+#  (c) vb6_DblStrict 仍是唯一严格入口（Null ⇒ 94、文本 ⇒ 13），且 Sgn 的 RTL 仍是平滑函数。
+$nSgnGate = @([regex]::Matches($argtype11, 'callee == "vb6_Sgn"')).Count
+if ($nSgnGate -ne 1) { $bad += ("S12 Sgn strict gate = " + $nSgnGate + " (want 1)") }
+if ($argtype11 -notmatch 'vb6_DblStrict\(') { $bad += "S12 the Sgn gate no longer routes to vb6_DblStrict" }
+$pre95 = Get-CodeText (Join-Path $root "src\backend\detail\expr\cgen_expr_call_builtin_pre.inc")
+if ($pre95 -match 'fn95 == "sgn"') {
+    $bad += "S12 Sgn got a Null-propagating outlet -- the real machine answers 94, not Null (P313 G1)"
+}
+$bodySgn = [regex]::Match($conv11, 'int32_t vb6_Sgn\(double x\)\s*\{[^\}]*\}')
+if (-not $bodySgn.Success) { $bad += "S12 vb6_Sgn body not found" }
+elseif ($bodySgn.Value -match 'vb6_ErrRaise|vb6_RaiseError') {
+    $bad += "S12 vb6_Sgn raises on its own -- the strict gate belongs at the call site (one authority)"
+}
+$b235Cells = @([regex]::Matches($runnerText, 'b235_sgn_null_gate\\B235Res\.vbp')).Count
+if ($b235Cells -ne 2) { $bad += ("S12 b235 run cells = " + $b235Cells + " (want 2 = x64 + x86)") }
+
+# ---- S13: 整枚数组进 Hex/Oct ⇒ 13 (账 §11.212 第二百二十九刀) ----
+# 真机 .temp/k225p/P320/P321/P322：`Hex(a)`/`Oct(a)`/`Hex(a())`/`Hex(b)`（String 元素）/
+# `Hex(c)`（未 ReDim）/ `v = a: Hex(v)` 全部是 [keep]/13；`Hex(a(1))` 仍是 FFFFFFFB。
+# 四个判据：
+#  (a) 发码站按 isWholeArrayRef 换实参恰 1 处，且只换 Hex/Oct（不许波及别的内建）；
+#  (b) 报错本体只有一位主人：vb6_ArrayArgMismatch 的 ErrRaise 恰 1 处、号是 13；
+#  (c) 两条 Slot 都要按位问数组（vt & vb6_vtArray），且必须排在宽度表之前；
+#  (d) 夹具 b236 两套（x64 + x86）。
+$nArr212 = @([regex]::Matches($argtype11, 'vb6_ArrayArgMismatch\(\)')).Count
+if ($nArr212 -ne 2) { $bad += ("S13 array-arg rewrite sites = " + $nArr212 + " (want 2: the assignment + the guard compare)") }
+if ($argtype11 -notmatch 'callee == "vb6_Hex" \|\| callee == "vb6_Oct"\)\s*\r?\n\s*&&\s*isWholeArrayRef') {
+    $bad += "S13 the array branch no longer gates on isWholeArrayRef + Hex/Oct only"
+}
+$mHelp = [regex]::Match($conv11, 'double vb6_ArrayArgMismatch\(void\)\s*\{[\s\S]*?\n\}')
+if (-not $mHelp.Success) { $bad += "S13 vb6_ArrayArgMismatch body not found" }
+else {
+    $nR212 = @([regex]::Matches($mHelp.Value, 'vb6_ErrRaise\(')).Count
+    if ($nR212 -ne 1 -or $mHelp.Value -notmatch 'vb6_ErrRaise\(13,') {
+        $bad += ("S13 vb6_ArrayArgMismatch raises " + $nR212 + " times (want exactly one, err 13)")
+    }
+}
+foreach ($slot212 in @('vb6_HexSlot', 'vb6_OctSlot')) {
+    $mSlot = [regex]::Match($conv11, 'BSTR ' + $slot212 + '\(vb6_VARIANT v\)\s*\{[\s\S]*?\n\}')
+    if (-not $mSlot.Success) { $bad += ("S13 " + $slot212 + " body not found"); continue }
+    $iArr = $mSlot.Value.IndexOf('vt & vb6_vtArray')
+    $iW = $mSlot.Value.IndexOf('vb6_HexW(') ; if ($iW -lt 0) { $iW = $mSlot.Value.IndexOf('vb6_OctW(') }
+    if ($iArr -lt 0) { $bad += ("S13 " + $slot212 + " does not reject a Variant carrying an array") }
+    elseif ($iW -ge 0 -and $iArr -gt $iW) { $bad += ("S13 " + $slot212 + " checks the array bit after the width table") }
+}
+$b236Cells = @([regex]::Matches($runnerText, 'b236_hex_oct_array_arg\\B236Res\.vbp')).Count
+if ($b236Cells -ne 2) { $bad += ("S13 b236 run cells = " + $b236Cells + " (want 2 = x64 + x86)") }
+
+# ---- S14: Abs/Int/Fix 的非变体面一律严格 (账 §11.213 第二百三十刀) ----
+# 真机 .temp/k225p/P323/P324：`s = CStr(Abs(v))` (v=""/"x") = [keep]/13、v=Null = [keep]/94、
+# Empty = [0]/0、"2.5" = [2.5]/0；直接字符串赋值与 `"n=" & Abs(v)` 同形。
+# 但 **Variant 目标仍保 Null**（W1 = IsNull True）⇒ 两条装箱表必须同时认新前缀，
+# 少了那一半，Abs(Null) 就会从 Null 变成 94。四条判据：
+#  (a) 发码站的严格族恰一处，且四枚名字都在里面；
+#  (b) 两个装箱站都带 pre2（DblStrict）那一列，三枚 Abs/Int/Fix 都有；
+#  (c) 两个站的表逐字相同（两个消费面一个权威）；
+#  (d) 夹具 b237 两套。
+$mFam213 = [regex]::Match($argtype11, 'if \(\(callee == "vb6_Abs"[\s\S]{0,200}?\{', 'Singleline')
+if (-not $mFam213.Success) { $bad += "S14 the strict family gate in the argtype station is gone" }
+else {
+    foreach ($nm213 in @('vb6_Abs', 'vb6_Sgn', 'vb6_Int', 'vb6_Fix')) {
+        if ($mFam213.Value -notmatch ('callee == "' + $nm213 + '"')) {
+            $bad += ("S14 " + $nm213 + " dropped out of the strict family")
+        }
+    }
+}
+$nPre2 = @([regex]::Matches($ctrl11, 'vb6_DblStrict\(')).Count
+if ($nPre2 -lt 6) { $bad += ("S14 DblStrict prefixes in the two boxing tables = " + $nPre2 + " (want >= 6 = 3 rows x 2 stations)") }
+$mT1 = [regex]::Match($ctrl11, 'const char\* out; \} kTbl\[\] = \{([\s\S]*?)\};')
+$mT2 = [regex]::Match($ctrl11, 'const char\* out; \} k64\[\] = \{([\s\S]*?)\};')
+if (-not $mT1.Success -or -not $mT2.Success) { $bad += "S14 one of the two boxing tables is not in the expected shape" }
+elseif (((($mT1.Groups[1].Value -split "\r?\n") | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join "`n") -ne ((($mT2.Groups[1].Value -split "\r?\n") | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join "`n")) {
+    $bad += "S14 the two boxing tables diverged (BSTR and VARIANT consumers must share one table)"
+}
+foreach ($nm213 in @('abs', 'int', 'fix')) {
+    if ($mT1.Success -and $mT1.Groups[1].Value -notmatch ('\{"' + $nm213 + '", "vb6_\w+\(vb6_VariantToDouble\(", "vb6_\w+\(vb6_DblStrict\("')) {
+        $bad += ("S14 " + $nm213 + " has no DblStrict prefix column in the boxing table")
+    }
+}
+$b237Cells = @([regex]::Matches($runnerText, 'b237_abs_string_face\\B237Res\.vbp')).Count
+if ($b237Cells -ne 2) { $bad += ("S14 b237 run cells = " + $b237Cells + " (want 2 = x64 + x86)") }
+
+# ---- S15: 变体目标上的赋值守卫 (账 §11.214 第二百三十一刀) ----
+# 真机 .temp/k225p/P325/P326：右值里任何一次 raise（94 转换 / 13 类型不符 / 11 除零）都把语句
+# 整条中止 —— Variant 目标一个字不写（W1..W8/W10 十格全是 [keep]）。
+# 三条判据：
+#  (a) 赋值站那一支仍认晚绑定读（§11.84 第一百零六/一百零七刀，不许回退）；
+#  (b) 同一支也认 exprCanRaiseVariantStore（宽谓词），且该谓词把 Add/Sub/Mul 一并算进来
+#      （真机 W7 `w = v + 1` 也中止，而 exprCanRaiseStmt 只认 Div/IntDiv/Mod/Pow）；
+#  (c) 夹具 b238 两套。
+$sem214 = Get-CodeText (Join-Path $root "src\backend\detail\stmt\cgen_assign_value_sem.inc")
+$scan214 = Get-CodeText (Join-Path $root "src\backend\cgen_util_scan.cpp")
+if ($sem214 -notmatch 'exprHasLateBoundComRead\(node\.value\.get\(\)\)') {
+    $bad += "S15 the late-bound branch was dropped from the Variant store guard"
+}
+if ($sem214 -notmatch 'exprCanRaiseVariantStore\(node\.value\.get\(\)\)') {
+    $bad += "S15 the Variant store guard no longer asks exprCanRaiseVariantStore"
+}
+$mPred214 = [regex]::Match($scan214, 'bool CCodeGen::exprCanRaiseVariantStore\(Expr\* e\) const \{[\s\S]*?\n\}')
+if (-not $mPred214.Success) { $bad += "S15 exprCanRaiseVariantStore body not found" }
+else {
+    foreach ($op214 in @('Add', 'Sub', 'Mul', 'Div', 'IntDiv', 'Mod', 'Pow')) {
+        if ($mPred214.Value -notmatch ('BinaryOp::' + $op214)) {
+            $bad += ("S15 exprCanRaiseVariantStore does not treat BinaryOp::" + $op214 + " as raising")
+        }
+    }
+}
+$b238Cells = @([regex]::Matches($runnerText, 'b238_variant_store_abort\\B238Res\.vbp')).Count
+if ($b238Cells -ne 2) { $bad += ("S15 b238 run cells = " + $b238Cells + " (want 2 = x64 + x86)") }
+
+# ---- S16: CStr(<整只 Variant 槽>) 的 Null 面 (账 §11.215 第二百三十二刀) ----
+# 真机 .temp/k225p/P327 十七格：V1/V5 变体目标 keep/94、D1/D4 Double 目标 -99/94、N1 Long
+# 目标 -99/94、C1 拼接进 String keep/94、C2 Len 实参 keep/94、C3 拼接进变体 keep/94；
+# Empty/文本/数值那些格照旧。三条判据：
+#  (a) CStr 那一站把整只槽交给 vb6_CStrStrict（不是宽松的 vb6_CStr）；
+#  (b) 认槽的两条路都在：C 文本前缀（vb6_Variant… / me->）与 AST 那一问
+#      （isDefinitelyVariantExpr —— 普通局部变体在 C 里就是它自己，前缀表认不出）；
+#  (c) 夹具 b239 两套。
+$cstr215 = Get-CodeText (Join-Path $root "src\backend\detail\expr\cgen_expr_call_conv_cstr.inc")
+if ($cstr215 -notmatch 'vb6_CStrStrict\(" \+ a0 \+') {
+    $bad += "S16 the whole-slot CStr station no longer routes to vb6_CStrStrict"
+}
+if ($cstr215 -notmatch 'cExprIsVariantCarrier\(a0\)') {
+    $bad += "S16 the C-text carrier branch was dropped from the CStr station"
+}
+if ($cstr215 -notmatch 'isDefinitelyVariantExpr\(\*firstArg\)') {
+    $bad += "S16 the AST carrier branch (plain local Variant) was dropped from the CStr station"
+}
+$b239Cells = @([regex]::Matches($runnerText, 'b239_cstr_null_face\\B239Res\.vbp')).Count
+if ($b239Cells -ne 2) { $bad += ("S16 b239 run cells = " + $b239Cells + " (want 2 = x64 + x86)") }
+
+# ---- S17: Hex/Oct 的文字档 (账 §11.216 第二百三十三刀) ----
+# 真机 .temp/k225p/P328：H1 `v = "x": w = Hex(v)` ⇒ [keep]/13、H3 `v = ""` ⇒ [keep]/13；
+# 而 H2 `v = "12"` ⇒ [C]、O2 `v = "9"` ⇒ [11]。改前文本档走宽松的 VariantToLong ⇒ [0]/0。
+# 三条判据：(a) HexSlot / OctSlot 都把 vtBSTR 那一档交给 vb6_DblStrict + vb6_CLng；
+# (b) 两个出口不得分家（两张表逐字相同）；(c) 夹具 b240 两套。
+$conv216 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl_conv.c")
+$hSlot216 = [regex]::Match($conv216, 'BSTR vb6_HexSlot\(vb6_VARIANT v\) \{[\s\S]*?\n\}')
+$oSlot216 = [regex]::Match($conv216, 'BSTR vb6_OctSlot\(vb6_VARIANT v\) \{[\s\S]*?\n\}')
+if (-not $hSlot216.Success) { $bad += "S17 vb6_HexSlot body not found" }
+if (-not $oSlot216.Success) { $bad += "S17 vb6_OctSlot body not found" }
+foreach ($slot216 in @(@('Hex', $hSlot216), @('Oct', $oSlot216))) {
+    if ($slot216[1].Success) {
+        $body216 = $slot216[1].Value
+        if ($body216 -notmatch 'vt == vb6_vtBSTR') {
+            $bad += ("S17 vb6_" + $slot216[0] + "Slot no longer routes the text carrier through the strict parse")
+        }
+        if ($body216 -notmatch 'vb6_DblStrict\(v\)') {
+            $bad += ("S17 vb6_" + $slot216[0] + "Slot does not use vb6_DblStrict for the text carrier")
+        }
+    }
+}
+$b240Cells = @([regex]::Matches($runnerText, 'b240_hex_oct_text\\B240Res\.vbp')).Count
+if ($b240Cells -ne 2) { $bad += ("S17 b240 run cells = " + $b240Cells + " (want 2 = x64 + x86)") }
+
+# ---- S18: Err.Source / Err.Description 的空串面与运行期 raise 面 (账 §11.217 第二百三十四刀) ----
+# 真机 .temp/k225p/p329.txt（十格）：无错误时两者皆空；用户 Err.Raise 的源与描述原样保留；
+# 运行期 13/11 的 Source 是**工程名**、Description 是 "Type mismatch"/"Division by zero"。
+# 三条判据：(a) 两张 raise 站点都把「没有源」翻成播种的工程名；
+#           (b) 播种值**是 BSTR**（宽字面量存进去读侧长度为 0，本刀实测过的坑）；
+#           (c) 入口点只在知道工程名时播种；夹具 b241 两套。
+$rtl217 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl.c")
+if ($rtl217 -notmatch 'vb6_err_source_seed = \(name && \*name\) \? vb6_BSTR_FromStr\(name\) : NULL;') {
+    $bad += "S18 the Err.Source seed is not stored as a real BSTR (a wide literal reads back as an empty string)"
+}
+$raise217 = [regex]::Match($rtl217, 'void vb6_ErrRaise\(int32_t errNum, BSTR source, BSTR description\) \{[\s\S]*?\n\}')
+if (-not $raise217.Success) {
+    $bad += "S18 vb6_ErrRaise body not found"
+} elseif ($raise217.Value -notmatch 'source = vb6_err_source_seed;') {
+    $bad += "S18 vb6_ErrRaise no longer fills Err.Source from the project name"
+}
+$raiseErr217 = [regex]::Match($rtl217, 'void vb6_RaiseError\(int32_t errNum, BSTR description\) \{[\s\S]*?\n\}')
+if (-not $raiseErr217.Success) {
+    $bad += "S18 vb6_RaiseError body not found"
+} elseif ($raiseErr217.Value -notmatch 'vb6_err\.source = vb6_err_source_seed;') {
+    $bad += "S18 vb6_RaiseError no longer fills Err.Source from the project name"
+}
+$entry217 = Get-CodeText (Join-Path $root "src\backend\detail\base\cgen_base_generate_entry.inc")
+if ($entry217 -notmatch 'vb6_SetErrSourceSeed') {
+    $bad += "S18 the entry template no longer seeds the project name"
+}
+if ($entry217 -notmatch 'projectName_') {
+    $bad += "S18 the entry seed no longer reads the .vbp Name="
+}
+$b241Cells = @([regex]::Matches($runnerText, 'b241_err_source_desc\\B241Res\.vbp')).Count
+if ($b241Cells -ne 2) { $bad += ("S18 b241 run cells = " + $b241Cells + " (want 2 = x64 + x86)") }
+
+# ---- S19: Err.Source / Err.Description 的写面 (账 §11.218 第二百三十五刀) ----
+# 真机 .temp/k226p/p330.txt（十格）：赋值只动那一格文本、Number 不动；`Err.Raise 5` 缺参
+# **不清格**（A2/A9），只有 `Err.Clear` 才清；改前这两句整份工程编不过（C2106）。
+# 三条判据：(a) 赋值的两个出口在 RTL 里各一枚 setter（不许再发成左值）；
+#           (b) 赋值站按 err/lasterror 接收者接管、且不碰 Number；
+#           (c) 缺参 raise 的「有值就保留」两条路都在；夹具 b242 两套。
+$asm217 = Get-CodeText (Join-Path $root "src\backend\stmt\cgen_assign.cpp")
+if ($asm217 -notmatch '"vb6_ErrSet"\)') {
+    $bad += "S19 the assignment site no longer routes Err.Source/Description through the RTL setters"
+}
+if ($asm217 -notmatch 'memAt == "source" \|\| memAt == "description"') {
+    $bad += "S19 the Err object member list (source/description) was dropped from the assignment site"
+}
+$rtl218 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl.c")
+foreach ($setter in @('vb6_ErrSetSource', 'vb6_ErrSetDescription')) {
+    if ($rtl218 -notmatch ("void " + $setter + "\(BSTR value\)")) {
+        $bad += ("S19 RTL setter " + $setter + " is gone")
+    }
+}
+if ($rtl218 -notmatch 'const int sourceMissing = \(source == NULL\);') {
+    $bad += "S19 the omitted-argument branch of vb6_ErrRaise was dropped (Raise no longer keeps the existing source/description)"
+}
+$b242Cells = @([regex]::Matches($runnerText, 'b242_err_assign\\B242Res\.vbp')).Count
+if ($b242Cells -ne 2) { $bad += ("S19 b242 run cells = " + $b242Cells + " (want 2 = x64 + x86)") }
+
+# ---- S20: Err.HelpFile / Err.HelpContext + 五参 Raise (账 §11.219 第二百三十六刀) ----
+# 真机 .temp/k227p/p331.txt（九格）：赋值能存能读、Number 不动；缺参 Raise 保留两格；
+# 五参 Raise 的后两格照设（改前被截成三参 ⇒ 空串/0）。
+# 四条判据：(a) 两格在 RTL 各有一对该写；
+#           (b) HelpContext 的类型必须答 Long —— 答 String 会把整数当 BSTR 指针拼，
+#               实测就是 0xC0000005（本刀踩过）；
+#           (c) 四/五参 Raise 不截断、改走 vb6_ErrRaiseEx；(d) 夹具 b243 两套。
+$rtl219 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl.c")
+if ($rtl219 -notmatch 'BSTR vb6_ErrHelpFile\(void\)') { $bad += "S20 RTL getter vb6_ErrHelpFile is gone" }
+if ($rtl219 -notmatch 'int32_t vb6_ErrHelpContext\(void\)') { $bad += "S20 RTL getter vb6_ErrHelpContext is gone" }
+if ($rtl219 -notmatch 'void vb6_ErrSetHelpFile\(BSTR value\)') { $bad += "S20 RTL setter vb6_ErrSetHelpFile is gone" }
+if ($rtl219 -notmatch 'void vb6_ErrSetHelpContext\(int32_t value\)') { $bad += "S20 RTL setter vb6_ErrSetHelpContext is gone" }
+$ty219 = Get-CodeText (Join-Path $root "src\backend\cgen_util_type.cpp")
+if ($ty219 -notmatch 'if \(memLower == "helpcontext"\) return Vb6Type::Long;') {
+    $bad += "S20 Err.HelpContext is no longer typed as Long (concat would pass an int as a BSTR pointer)"
+}
+$fx219 = Get-CodeText (Join-Path $root "src\backend\detail\expr\cgen_expr_member_precheck.inc")
+if ($fx219 -notmatch 'lastExpr_ = "vb6_ErrRaiseEx"') {
+    $bad += "S20 Err.Raise read fold no longer answers vb6_ErrRaiseEx (the 4th/5th args get truncated)"
+}
+$fx219b = Get-CodeText (Join-Path $root "src\backend\expr\cgen_expr_with.cpp")
+if ($fx219b -notmatch 'lastExpr_ = "vb6_ErrRaiseEx"') {
+    $bad += "S20 `With Err` .Raise fold no longer answers vb6_ErrRaiseEx"
+}
+$tb219 = Get-CodeText (Join-Path $root "src\backend\detail\expr\cgen_expr_call_builtin_fixup.inc")
+if ($tb219 -notmatch '\{ "vb6_ErrRaiseEx"') {
+    $bad += "S20 the optional-defaults table lost its vb6_ErrRaiseEx row (five-slot padding is gone)"
+}
+$b243Cells = @([regex]::Matches($runnerText, 'b243_err_help\\B243Res\.vbp')).Count
+if ($b243Cells -ne 2) { $bad += ("S20 b243 run cells = " + $b243Cells + " (want 2 = x64 + x86)") }
+
+# ---- S21: Hex/Oct 的 64 位载体阶 (账 §11.220 第二百三十七刀) ----
+# VB6 没有 LongLong（Hex 在 VB6 里永远收窄到 Long：真机 .temp/k228p/p332.txt 的 C5
+# `Hex(CCur(922337203685477.5807))` 直接 Error 6），所以这一阶的读数由 twinBASIC 台出
+# （用户 2026-11-28 指定）：Hex(CLngLng(-1)) = "FFFFFFFFFFFFFFFF" (16 位) / Oct 22 位；
+# 2^32 → "100000000"；-2^32 → "FFFFFFFF00000000"；变体槽装 VT_I8 时同值。
+# 四条判据：(a) RTL 两枚 64 位出口各定义一次、用的就是 64 位格式；
+#           (b) 槽那两面按 vt 问 I8/UI8 且落在 VariantToLong 兜底**之前**；
+#           (c) 发码站按**静态档**（inferExprType）选 Lng64，不是猜文本；
+#           (d) 夹具 b244 两套都在跑。
+$rtl220 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl_conv.c")
+if (@([regex]::Matches($rtl220, 'BSTR vb6_HexLng64\(int64_t n\)\s*\{')).Count -ne 1) {
+    $bad += "S21 RTL vb6_HexLng64 definition is not exactly one"
+}
+if (@([regex]::Matches($rtl220, 'BSTR vb6_OctLng64\(int64_t n\)\s*\{')).Count -ne 1) {
+    $bad += "S21 RTL vb6_OctLng64 definition is not exactly one"
+}
+if ($rtl220 -notmatch 'swprintf\(buf, 24, L"%llX"') { $bad += "S21 vb6_HexLng64 no longer formats 64 bits" }
+if ($rtl220 -notmatch 'swprintf\(buf, 24, L"%llo"') { $bad += "S21 vb6_OctLng64 no longer formats 64 bits" }
+# 槽那两面：I8/UI8 必须在 vb6_VariantToLong 兜底之前（截断那一行之后就没有宽度了）
+foreach ($fn in @('vb6_HexSlot', 'vb6_OctSlot')) {
+    $body = [regex]::Match($rtl220, 'BSTR ' + $fn + '\(vb6_VARIANT v\) \{(?s).*?\n\}').Value
+    if (-not $body) { $bad += ("S21 RTL " + $fn + " body not found"); continue }
+    $i8 = $body.IndexOf('vt == VT_I8')
+    $fb = $body.LastIndexOf('vb6_VariantToLong(v)')
+    if ($i8 -lt 0) { $bad += ("S21 " + $fn + " lost the VT_I8 branch"); continue }
+    if ($fb -lt 0) { $bad += ("S21 " + $fn + " lost its scalar fallback"); continue }
+    if ($i8 -gt $fb) { $bad += ("S21 " + $fn + " checks VT_I8 only after the 32-bit truncation" ) }
+    if ($body -notmatch 'VT_UI8') { $bad += ("S21 " + $fn + " dropped the VT_UI8 face") }
+}
+$at220 = Get-CodeText (Join-Path $root "src\backend\detail\expr\cgen_expr_call_builtin_argtype.inc")
+if ($at220 -notmatch 't209 == Vb6Type::LongLong \|\| t209 == Vb6Type::ULongLong') {
+    $bad += "S21 the argtype station no longer routes the 64-bit carriers to Lng64"
+}
+if ($at220 -notmatch 'callee \+= "Lng64";') {
+    $bad += "S21 the Lng64 callee suffix is gone (the 64-bit rung collapsed onto the 32-bit exit)"
+}
+$b244Cells = @([regex]::Matches($runnerText, 'b244_hex_oct_longlong\\B244Res\.vbp')).Count
+if ($b244Cells -ne 2) { $bad += ("S21 b244 run cells = " + $b244Cells + " (want 2 = x64 + x86)") }
+
+# ---- S22: Hex/Oct 的指针宽阶 (账 §11.221 第二百三十八刀) ----
+# VB6 没有 LongPtr，判据仍由 twinBASIC 台出，两边各量一遍 (.temp/k229p/tbptr, 0.15.1047):
+#   win64 (LenB=8): Hex(LongPtr(-1)) = 16 位 / Oct 22 位；win32 (LenB=4): 8 位 / 11 位。
+# 判据四条：(a) RTL 的两枚按 sizeof(intptr_t) 接前两阶（不新开格式、不另写宽度表）；
+#           (b) 发码站按静态档把 LongPtr 换成 LngPtr；(c) 夹具 b245 两套针按架构分开；
+#           (d) 不许把 LongPtr 搪塞到 Lng64 / 32 位出口任意一侧（那会把另一架构弄错）。
+$rtl221 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl_conv.c")
+if ($rtl221 -notmatch 'BSTR vb6_HexLngPtr\(intptr_t n\)') { $bad += "S22 RTL vb6_HexLngPtr is gone" }
+if ($rtl221 -notmatch 'BSTR vb6_OctLngPtr\(intptr_t n\)') { $bad += "S22 RTL vb6_OctLngPtr is gone" }
+if (@([regex]::Matches($rtl221, 'if \(sizeof\(intptr_t\) == 8\) return vb6_(Hex|Oct)Lng64')).Count -ne 2) {
+    $bad += "S22 the pointer-width rung no longer delegates to the 64-bit exits by sizeof(intptr_t)"
+}
+if (@([regex]::Matches($rtl221, 'return vb6_(Hex|Oct)W\(\(int32_t\)n, vb6_vtLong\);')).Count -lt 2) {
+    $bad += "S22 the 32-bit half of the pointer-width rung is gone"
+}
+$at221 = Get-CodeText (Join-Path $root "src\backend\detail\expr\cgen_expr_call_builtin_argtype.inc")
+if ($at221 -notmatch 't209 == Vb6Type::LongPtr') {
+    $bad += "S22 the argtype station no longer routes LongPtr to the pointer-width rung"
+}
+if ($at221 -notmatch 'callee \+= "LngPtr";') { $bad += "S22 the LngPtr callee suffix is gone" }
+if (@([regex]::Matches($runnerText, 'b245_hex_oct_longptr\\B245Res\.vbp')).Count -ne 2) {
+    $bad += "S22 b245 is not run on both arches (the two rungs differ per arch)"
+}
+
+# ---- S23: Err.Description 的默认表 (账 §11.222 第二百四十刀) ----
+# 判据是真机一键扫 (.temp/k230p/P335: 1..4000 里只有 87 个号给的不是兑底句)。
+# 四条：(a) 表里至少 80 个 case（少一枚就是回退）；(b) 负数号走 Automation error；
+#       (c) default 是兑底句而不是 NULL/空串；(d) `Err.Raise` 的号校验在写 help 两格**之前**
+#       （真机 P338 K2: 非法号时新给的 hf2/99 不生效、旧的 hf1/88 留着）。
+$rtl222 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl.c")
+$descCases = @([regex]::Matches($rtl222, 'case +\d+: +return vb6_BSTR_FromStr\(L"')).Count
+if ($descCases -lt 80) { $bad += ("S23 Err default-description table = " + $descCases + " cases (want >= 80, real machine says 87)") }
+if ($rtl222 -notmatch 'if \(errNum < 0\) return vb6_BSTR_FromStr\(L"Automation error"\)') {
+    $bad += "S23 negative error numbers no longer answer 'Automation error'"
+}
+if ($rtl222 -notmatch 'default: +return vb6_BSTR_FromStr\(L"Application-defined or object-defined error"\)') {
+    $bad += "S23 unregistered numbers must answer the generic sentence, not NULL"
+}
+if ($rtl222 -notmatch 'if \(errNum == 0 \|\| errNum > 65535\) \{ vb6_ErrRaise\(5, NULL, NULL\); return; \}') {
+    $bad += "S23 the number gate of Err.Raise is gone (0 / >65535 must become error 5)"
+}
+$raiseExAt = $rtl222.IndexOf('void vb6_ErrRaiseEx')
+$gateAt = $rtl222.IndexOf('vb6_ErrRaise(5, NULL, NULL); return;')
+$helpAt = if ($raiseExAt -ge 0) { $rtl222.IndexOf('vb6_err.helpFile = vb6_BSTR_FromStr(helpFile);', $raiseExAt) } else { -1 }
+if ($raiseExAt -lt 0 -or $gateAt -lt 0 -or $helpAt -lt 0 -or $gateAt -gt $helpAt) {
+    $bad += "S23 the number gate must run before the helpFile write (a rejected raise keeps both help cells)"
+}
+if (@([regex]::Matches($runnerText, 'b246_err_default_desc\\B246Res\.vbp')).Count -ne 2) {
+    $bad += "S23 b246 is not run on both arches"
+}
+
+# ---- S24: `Error(n)` 函数面 (账 §11.223 第二百四十一刀) ----
+# 判据真机 .temp/k231p/P340..P347。四条：(a) 带参那一形不再被裸名折叠吃掉；
+# (b) RTL 出口存在且三条规则齐（0→NULL、负→兑底、>65535→6）；
+# (c) 发码站按静态档选 CLngV/CLngBSTR/CLng(double)（不许用 `vb6_CLng(x)` 宏 ——
+#     BSTR 是 wchar_t*，_Generic 会把地址当号，实测把 `Error("abc")` 的 13 变成 6）；
+# (d) 夹具 b247 两架构都在跑。
+$rtl223 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl.c")
+if ($rtl223 -notmatch 'BSTR vb6_ErrorFunc\(int32_t n\)') { $bad += "S24 RTL vb6_ErrorFunc is gone" }
+$efAt = $rtl223.IndexOf('BSTR vb6_ErrorFunc(int32_t n)')
+if ($efAt -ge 0) {
+    $efBody = $rtl223.Substring($efAt, [Math]::Min(900, $rtl223.Length - $efAt))
+    if ($efBody -notmatch 'if \(n == 0\) return NULL;') { $bad += "S24 Error(0) must be vbNullString" }
+    if ($efBody -notmatch 'if \(n > 65535\) \{ vb6_ErrRaise\(6, NULL, NULL\); return NULL; \}') {
+        $bad += "S24 Error(n) upper gate must raise 6 (Overflow), not 5"
+    }
+    if ($efBody -notmatch 'Application-defined or object-defined error') {
+        $bad += "S24 Error(<0) must answer the generic sentence"
+    }
+}
+$pre223 = Get-CodeText (Join-Path $root "src\backend\detail\expr\cgen_expr_call_builtin_pre.inc")
+if ($pre223 -notmatch 'errLower == "error"') { $bad += "S24 the one-argument Error(n) intercept is gone" }
+if ($pre223 -notmatch 'vb6_CLngBSTR\(') { $bad += "S24 string arrival must go through vb6_CLngBSTR" }
+if ($pre223 -notmatch 'vb6_CLngV\(') { $bad += "S24 Variant arrival must go through vb6_CLngV" }
+if ($pre223 -match 'vb6_ErrorFunc\(" \+ "vb6_CLng\(') { $bad += "S24 must not route BSTR through the vb6_CLng macro" }
+$disp223 = Get-CodeText (Join-Path $root "src\backend\detail\expr\cgen_expr_ident_dispatch.inc")
+if ($disp223 -notmatch 'asCallCallee_ \? "vb6_ErrorFunc\(\)" : "vb6_ErrDescription\(\)"') {
+    $bad += "S24 the bare-Error fold must split call vs bare contexts"
+}
+if (@([regex]::Matches($runnerText, 'b247_err_function\\B247Res\.vbp')).Count -ne 2) {
+    $bad += "S24 b247 is not run on both arches"
+}
+
+# ---- S25: vbNullString 的空指针保真 (账 §11.224 第二百四十二刀) ----
+# 真机 .temp/k232p/P348/P349：NULL 只从 vbNullString 那一族流过去（赋值/返回/形参/变体槽/Error(0)），
+# 而 Left/Space/Trim 算出的空串是真 BSTR。三条：(a) vb6_BSTR_Assign 不再把 NULL 洗成 Empty；
+# (b) vb6_CStr 对 VT_BSTR + NULL 提前交回 NULL；(c) 夹具 b248 两架构都在跑。
+$bstr224 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl_bstr.h")
+$assignAt = $bstr224.IndexOf('static inline void vb6_BSTR_Assign(BSTR* target, BSTR source)')
+if ($assignAt -lt 0) { $bad += "S25 vb6_BSTR_Assign is gone" }
+else {
+    $assignBody = $bstr224.Substring($assignAt, [Math]::Min(600, $bstr224.Length - $assignAt))
+    if ($assignBody -match 'source \? vb6_BSTR_FromBSTR\(source\) : vb6_BSTR_Empty\(\)') {
+        $bad += "S25 vb6_BSTR_Assign still washes NULL into an empty BSTR"
+    }
+    if ($assignBody -notmatch 'source \? vb6_BSTR_FromBSTR\(source\) : NULL') {
+        $bad += "S25 vb6_BSTR_Assign must keep NULL"
+    }
+}
+$conv224 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl_conv.c")
+if ($conv224 -notmatch 'if \(x\.vt == vb6_vtBSTR && !x\.bstrVal\) return NULL;') {
+    $bad += "S25 vb6_CStr must hand back NULL for a vbNullString variant slot"
+}
+if (@([regex]::Matches($runnerText, 'b248_null_bstr_face\\B248Res\.vbp')).Count -ne 2) {
+    $bad += "S25 b248 is not run on both arches"
+}
+
+# ---- S26: `&` 与 Null/Empty 的口径 (账 §11.225 第二百四十三刀) ----
+# 真机 .temp/k233p/P350/P352/P353: 一侧 Null ⊃ 当空串、Empty ⊃ 空串、两侧都 Null ⊃ Null。
+# 四条: (a) RTL 只开两个出口 vb6_AmpStr / vb6_AmpVar; (b) 拼接站的 Null 判据只看
+# 字面量 kind 与静态档 (不许回到文本前缀); (c) 结果类型只在 inferExprType 一处答; (d) 夹具两架构。
+$conv225 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl_conv.c")
+if (@([regex]::Matches($conv225, 'BSTR vb6_AmpStr\(vb6_VARIANT v\)')).Count -ne 1) {
+    $bad += "S26 vb6_AmpStr must have exactly one definition"
+}
+if (@([regex]::Matches($conv225, 'vb6_VARIANT vb6_AmpVar\(vb6_VARIANT a, vb6_VARIANT b\)')).Count -ne 1) {
+    $bad += "S26 vb6_AmpVar must have exactly one definition"
+}
+if ($conv225 -notmatch '(?s)vb6_AmpStr\(vb6_VARIANT v\).*?vb6_vtNull.*?vb6_vtEmpty') {
+    $bad += "S26 vb6_AmpStr must send Null to NULL and Empty to an empty string"
+}
+$b225 = Get-CodeText (Join-Path $root "src\backend\expr\cgen_expr_binary.cpp")
+if ($b225 -notmatch 'concatOperandCanBeNull\(\*node\.left\)' -or
+    $b225 -notmatch 'concatOperandToBSTR\(left, \*node\.left\)') {
+    $bad += "S26 the concat station must ask the two helpers (no text-prefix gate)"
+}
+$bool225 = Get-CodeText (Join-Path $root "src\backend\expr\cgen_expr_binary_util.cpp")
+if ($bool225 -notmatch 'lit\.literalKind == LiteralKind::Null') {
+    $bad += "S26 concatOperandCanBeNull must be anchored on the literal kind"
+}
+if ($bool225 -notmatch '(?s)BinaryOp::Concat\).{0,120}concatOperandCanBeNull') {
+    $bad += "S26 a nested concat chain must keep its Null (tests/test_joinfilter JF-nullcat3/4/4g)"
+}
+$ty225 = Get-CodeText (Join-Path $root "src\backend\cgen_util_type.cpp")
+if ($ty225 -notmatch '(?s)BinaryOp::Concat\).{0,80}concatOperandCanBeNull') {
+    $bad += "S26 the concat result type must be Variant only when both sides can be Null"
+}
+if (@([regex]::Matches($runnerText, 'b249_amp_null_face\\B249Res\.vbp')).Count -ne 2) {
+    $bad += "S26 b249 is not run on both arches"
+}
+
+# ---- S27: `+` 与 Null/Empty 的口径 (账 §11.226 第二百四十四刀) ----
+# 真机 .temp/k233p/P355: 任一侧 Null ⇒ 结果 Null（String/Long 目标 94 且目标不变、Variant 目标
+# IsNull=True）；Empty 当 0/空串。判据只有一枚 addNeedsVarArith226，发码站与 inferExprType 同问。
+$util227 = Get-CodeText (Join-Path $root "src\backend\expr\cgen_expr_binary_util.cpp")
+if (@([regex]::Matches($util227, 'bool CCodeGen::addNeedsVarArith226\(const Expr& e\)')).Count -ne 1) {
+    $bad += "S27 addNeedsVarArith226 must have exactly one definition"
+}
+if ($util227 -notmatch '(?s)addNeedsVarArith226.{0,800}concatOperandCanBeNull') {
+    $bad += "S27 the + gate must share concatOperandCanBeNull"
+}
+$eb227 = Get-CodeText (Join-Path $root "src\backend\expr\cgen_expr_binary.cpp")
+if ($eb227 -notmatch 'addNeedsVarArith226\(node\)') {
+    $bad += "S27 the add station must ask addNeedsVarArith226"
+}
+if ($eb227 -notmatch 'vb6_VarAddV\(') {
+    $bad += "S27 the add station must emit vb6_VarAddV for the Null face"
+}
+$ty227 = Get-CodeText (Join-Path $root "src\backend\cgen_util_type.cpp")
+if ($ty227 -notmatch 'addNeedsVarArith226\(expr\)') {
+    $bad += "S27 the result type must come from the same gate"
+}
+if (@([regex]::Matches($runnerText, 'b250_add_null_face\\B250Res\.vbp')).Count -ne 2) {
+    $bad += "S27 b250 is not run on both arches"
+}
+
+# ---- S28: String + 数值的 `+` 是数值加法 (账 §11.227 第二百四十五刀) ----
+# 真机 .temp/k233p/P355full E13–E17: "1" + 2 ⇒ 3、n = "1" + 2 ⇒ 3、s = "1" + 2 ⇒ "3"、
+# "x" + 1.5 ⇒ 13。判据: 那一站不再发 vb6_CStrDbl(vb6_Val(...))，改交 vb6_VarAddV；
+# 结果类型（inferExprType）与它同一份答案。
+$eb228 = Get-CodeText (Join-Path $root "src\backend\expr\cgen_expr_binary.cpp")
+if ($eb228 -match 'vb6_CStrDbl\(vb6_Val\(') {
+    $bad += "S28 the String+number + must not go back to CStrDbl(Val(...))"
+}
+if ($eb228 -notmatch '(?s)mixStrNum113g.{0,900}vb6_VarAddV') {
+    $bad += "S28 the String+number + must emit vb6_VarAddV"
+}
+$ty228 = Get-CodeText (Join-Path $root "src\backend\cgen_util_type.cpp")
+if ($ty228 -notmatch 'lt227 == Vb6Type::String && num227\(rt227\)') {
+    $bad += "S28 the String+number + result type must be Variant"
+}
+
+# ---- S29: `&` 里 Null 的数组元素 / UDT 成员 / With 成员 (账 §11.228 第二百四十六刀) ----
+# 真机 .temp/k233p/P358: F1–F4 一侧 Null 当空串、F5/F6 两侧都 Null ⇒ Null（String 目标 94）。
+# 判据仍然只认**声明过的形**：数组元素看 arrayElemTypes_==Variant、UDT/With 看
+# inferUdtFieldVb6Type==Variant；不许回到文本前缀或推断回退。
+$util229 = Get-CodeText (Join-Path $root "src\backend\expr\cgen_expr_binary_util.cpp")
+if ($util229 -notmatch 'inferUdtFieldVb6Type\(&e\) == Vb6Type::Variant') {
+    $bad += "S29 a UDT/With Variant member must be Null-capable by its declaration"
+}
+if ($util229 -notmatch 'arrayElemTypes_\.find\(Symbol::toLower\(cid\.name\)\)') {
+    $bad += "S29 a Variant array element must be Null-capable by its declaration"
+}
+if (@([regex]::Matches($runnerText, 'b251_amp_null_member\\B251Res\.vbp')).Count -ne 2) {
+    $bad += "S29 b251 is not run on both arches"
+}
+
+# ---- S30: `On Error GoTo 0` 也清 Err + Resume Next 不得跳过它 (账 §11.229 第二百四十七刀) ----
+# 真机 P357: 5 / GoTo 0 / 读到 0（Description、Source 也空）; 同一夹具 BCS 的 a=0。
+$rtlText230 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl.c")
+if ($rtlText230 -notmatch 'void vb6_ErrGoToZero\(void\) \{\s*vb6_ErrClear\(\);') {
+    $bad += "S30 vb6_ErrGoToZero must clear Err first"
+}
+$stmtText230 = Get-CodeText (Join-Path $root "src\backend\stmt\cgen_stmt.cpp")
+if ($stmtText230 -match 'stmt->kind != ASTNodeKind::OnErrorStmt') {
+    $bad += "S30 resume points must not skip On Error statements"
+}
+if (@([regex]::Matches($runnerText, 'b252_onerror_goto0\\B252Res\.vbp')).Count -ne 2) {
+    $bad += "S30 b252 is not run on both arches"
+}
+$bcsText230 = Get-CodeText (Join-Path $root "tests\test_bstr_concat_scalar.bas")
+if ($bcsText230 -notmatch 'InStr\(s, "a=0"\)') {
+    $bad += "S30 test_bstr_concat_scalar must pin a=0"
+}
+
+# ---- S31: Mid 语句的边角 (账 §11.230 第二百四十八刀) ----
+# 真机 P359: 零长串/越界起点/负长 均 5、显式长 0 不动作、Variant Null ⇒ 94。
+$misc231 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl_misc.c")
+if ($misc231 -notmatch 'int32_t vb6_MidSet\(BSTR\* target, int32_t start, int32_t len, int32_t hasLen') {
+    $bad += "S31 vb6_MidSet must take the hasLen flag (len=0 also means explicit zero)"
+}
+if ($misc231 -notmatch 'if \(hasLen && len == 0\) return 0;') {
+    $bad += "S31 explicit length 0 must be a no-op"
+}
+if ($misc231 -notmatch 'if \(hasLen && len < 0\)') {
+    $bad += "S31 negative length must raise 5"
+}
+if ($misc231 -notmatch 'target->vt == VT_NULL[\s\S]{0,200}vb6_RaiseError\(94') {
+    $bad += "S31 Mid on a Null Variant must raise 94"
+}
+$setlet231 = Get-CodeText (Join-Path $root "src\backend\stmt\cgen_setlet.cpp")
+if ($setlet231 -notmatch 'vb6_MidSetV\(&') {
+    $bad += "S31 a Variant Mid target must go through vb6_MidSetV"
+}
+if (@([regex]::Matches($runnerText, 'b253_mid_stmt_edges\\B253Res\.vbp')).Count -ne 2) {
+    $bad += "S31 b253 is not run on both arches"
+}
+
+# ---- S32: Mid 余下边角 (账 §11.231 第二百四十九刀) ----
+# 真机 P360: Null 替换串 ⇒ 94；Variant Empty 目标报 5 后物化成 ""（vt=8）。
+if ($misc231 -notmatch 'target->vt == VT_EMPTY[\s\S]{0,400}vb6_MidSet\(&work') {
+    $bad += "S32 an Empty Variant target must be materialized before MidSet can raise"
+}
+if ($setlet231 -notmatch 'vb6_CStrStrict\(" \+ valueVar') {
+    $bad += "S32 the Mid replacement must go through the strict string conversion"
+}
+if (@([regex]::Matches($runnerText, 'b254_mid_stmt_edges2\\B254Res\.vbp')).Count -ne 2) {
+    $bad += "S32 b254 is not run on both arches"
+}
+
+# ---- S33: 定长串各条赋值路径与收口 (账 §11.232 第二百五十刀) ----
+# 真机 P362 B10/B11: `a(1)="abcdefgh"` ⇒ abcde、`a(2)="ab"` ⇒ `ab   `；
+# P363 C1: 未赋值元素 Len=5/Asc=0/VarType=8；C7/C8: 二维同样收口。
+$arr233 = Get-CodeText (Join-Path $root "src\backend\expr\cgen_expr_array.cpp")
+if ($arr233 -notmatch 'ASTNodeKind::FixedStringTypeRef\) return Vb6Type::String') {
+    $bad += "S33 a fixed-string array element must resolve to String"
+}
+$rtlArr233 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl_array.c")
+foreach ($fn233 in @('vb6_SafeArrayCreate1D_FixedStr', 'vb6_SafeArrayCreateND_FixedStr')) {
+    if ($rtlArr233 -notmatch [regex]::Escape("$fn233(")) { $bad += "S33 $fn233 is missing" }
+}
+$local233 = Get-CodeText (Join-Path $root "src\backend\decl\cgen_localdecl.cpp")
+if ($local233 -notmatch 'fixedStrArrayElemLen_\[lower\] = fsFillLen') {
+    $bad += "S33 a local fixed-string array must register its element width"
+}
+if ($local233 -notmatch 'vb6_SafeArrayCreate1D_FixedStr') {
+    $bad += "S33 a local fixed-string array must be created with the FixedStr initializer"
+}
+$decl233 = Get-CodeText (Join-Path $root "src\backend\decl\cgen_decl_var.cpp")
+if ($decl233 -notmatch 'moduleFixedStrArrayElemLen_\[lower\] = fsFillLen') {
+    $bad += "S33 a module-level fixed-string array must register its width across procedures"
+}
+$cls233 = Get-CodeText (Join-Path $root "src\backend\cgen_util_classtype.cpp")
+if ($cls233 -notmatch 'fixedStrArrayElemLen_\.find\(baseFs\)') {
+    $bad += "S33 fixedStrLenOfExpr must answer for an array element"
+}
+$type233 = Get-CodeText (Join-Path $root "src\backend\cgen_util_type.cpp")
+if ($type233 -notmatch 'VB6_SA_ND_AT2\(vb6_VARIANT') {
+    $bad += "S33 an ND Variant array element must count as a Variant slot"
+}
+if (@([regex]::Matches($runnerText, 'b255_fixedstr_array\\B255Res\.vbp')).Count -ne 2) {
+    $bad += "S33 b255 is not run on both arches"
+}
+
+# ---- S34: 字符串比较的 VB6 口径 (账 §11.233 第二百五十一刀) ----
+# 真机 P364b/P366: `"a" = "a "` False (不补空格)、`"a" = "a" & Chr$(0)` False、
+# `"a" < "a "` True、`StrComp("a","a ",0)` = -1；P365/P367: Select Case 同口径。
+$rtl234 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl.c")
+if ($rtl234 -notmatch 'int vb6_StrCmpL\(const wchar_t\* a, const wchar_t\* b\)') {
+    $bad += "S34 vb6_StrCmpL must exist"
+}
+if ($rtl234 -notmatch 'if \(a\[i\] != b\[i\]\) return a\[i\] < b\[i\] \? -1 : 1;') {
+    $bad += "S34 vb6_StrCmpL must compare every character (no NUL truncation, no memcmp)"
+}
+$bin234 = Get-CodeText (Join-Path $root "src\backend\expr\cgen_expr_binary.cpp")
+if ($bin234 -notmatch 'optionCompareText_ \? "T" : "L"') {
+    $bad += "S34 binary comparison must go through vb6_StrCmpL"
+}
+$sel234 = Get-CodeText (Join-Path $root "src\backend\stmt\cgen_select.cpp")
+if (@([regex]::Matches($sel234, 'optionCompareText_ \? "vb6_StrCmpT\(" : "vb6_StrCmpL\("')).Count -lt 3) {
+    $bad += "S34 Select Case string comparison must go through vb6_StrCmpL"
+}
+if (@([regex]::Matches($runnerText, 'b256_strcmp_nul\\B256Res\.vbp')).Count -ne 2) {
+    $bad += "S34 b256 is not run on both arches"
+}
+
+# ---- S35: Option Compare Text 档的同一族口径 (账 §11.234 第二百五十二刀) ----
+# 真机 P368/P369: 文本档内嵌 NUL **剔掉**再比 (`"a" = "a" & Chr$(0)` True)，但一侧长度 0
+# 而另一侧非 0 一律不等 (`Chr$(0) = ""` False)；空格依旧不补 (`"a" = "a "` False)。
+$str235 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl_string.c")
+if ($str235 -notmatch 'int vb6_TextCmp\(const wchar_t\* a, const wchar_t\* b\)') {
+    $bad += "S35 vb6_TextCmp must exist"
+}
+if ($str235 -notmatch 'if \(la == 0 \|\| lb == 0\) \{') {
+    $bad += "S35 text compare must answer empty-vs-nonempty before content"
+}
+if (-not $str235.Contains("if (a[i] != L'\0') sa[ka++] = a[i];")) {
+    $bad += "S35 text compare must strip embedded NULs"
+}
+if ($str235 -match 'CompareStringW\(LOCALE_USER_DEFAULT, NORM_IGNORECASE,\s*\(LPCWCH\)a, -1') {
+    $bad += "S35 text compare must not fall back to NUL-terminated CompareStringW"
+}
+if (@([regex]::Matches($runnerText, 'b257_text_cmp_nul\\B257Res\.vbp')).Count -ne 2) {
+    $bad += "S35 b257 is not run on both arches"
+}
+
+# ---- S36: 搜索面遇内嵌 NUL (账 §11.235 第二百五十三刀) ----
+# 真机 P370/P371: InStr/InStrRev 不截断；Like 的源串与模式都按真实长度走，NUL 是普通字符。
+$str236 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl_string.c")
+$parserText = Get-CodeText (Join-Path $root "src\parser\parser.cpp")
+if ($str236 -notmatch 'static int likeMatchSpan\(const wchar_t\* src, int32_t sn, const wchar_t\* pat, int32_t pn,') {
+    $bad += "S36 likeMatchSpan must take explicit lengths"
+}
+if ($str236 -notmatch 'int32_t sn = source \? vb6_BSTR_Len\(source\) : 0;') {
+    $bad += "S36 vb6_LikeC must feed the source length"
+}
+if ($str236 -notmatch 'int32_t pn = pattern \? vb6_BSTR_Len\(pattern\) : 0;') {
+    $bad += "S36 vb6_LikeC must feed the pattern length"
+}
+if ($str236 -match 'static int likeMatch\(const wchar_t\* src, const wchar_t\* pat, int mode\)') {
+    $bad += "S36 the NUL-terminated likeMatch must be gone"
+}
+if (@([regex]::Matches($runnerText, 'b258_search_nul\\B258Res\.vbp')).Count -ne 2) {
+    $bad += "S36 b258 is not run on both arches"
+}
+
+# ---- S37: Like / Is 的比较档优先级与非串操作数 (账 §11.236 第二百五十四刀) ----
+# 真机 P373 Y5 `1 = 1 Like "True"` True、P374 Z1 `o Is Nothing = True` True ⇒ 同比较档;
+# P375 N1..N8 ⇒ 非串操作数按 CStr 折串。
+$par237 = Get-CodeText (Join-Path $root "src\parser\parser.cpp")
+if ($par237 -notmatch '\{ TokenKind::Like,\s+8,\s+9 \}') {
+    $bad += "S37 Like must sit in the comparison tier (8,9)"
+}
+if ($par237 -notmatch '\{ TokenKind::Is,\s+8,\s+9 \}') {
+    $bad += "S37 Is must sit in the comparison tier (8,9)"
+}
+if ($par237 -match 'TokenKind::Like,\s+22,\s+23') {
+    $bad += "S37 Like must not stay at (22,23)"
+}
+$bin237 = Get-CodeText (Join-Path $root "src\backend\expr\cgen_expr_binary.cpp")
+if ($bin237 -notmatch 'wrapToBSTR\(ls, \*node\.left\)') {
+    $bad += "S37 Like operands must go through wrapToBSTR"
+}
+if ($bin237 -notmatch 'vb6_LikeX\("') {
+    $bad += "S37 coerced Like operands must be handed to vb6_LikeX"
+}
+$str237 = Get-CodeText (Join-Path $root "src\rtl\core\vb6rtl\vb6rtl_string.c")
+if ($str237 -notmatch 'int16_t vb6_LikeX\(BSTR source, BSTR pattern, int32_t mode, int32_t ownSrc, int32_t ownPat\)') {
+    $bad += "S37 vb6_LikeX must exist"
+}
+if ($str237 -notmatch 'if \(ownSrc\) vb6_BSTR_Free\(source\);') {
+    $bad += "S37 vb6_LikeX must free the temporaries it owns"
+}
+if (@([regex]::Matches($runnerText, 'b259_prec_like\\B259Res\.vbp')).Count -ne 2) {
+    $bad += "S37 b259 is not run on both arches"
+}
+
+# ---- S38: 搜索面的文本档不剔 NUL (账 §11.237 第二百五十五刀) ----
+# 真机 P376: `InStr("a" & Chr$(0), Chr$(0))` = 2（位置照实报）、`InStr(1,"a"&z,"A",0)` = 0
+# （binary 仍区分大小写）。§11.234 的剔 NUL 只属于**比较**核，不许渗进搜索核。
+if ($str236 -notmatch 'int32_t vb6_TextFind\(BSTR haystack, BSTR needle, int32_t from0, int32_t compare\)') {
+    $bad += "S38 vb6_TextFind must exist"
+}
+if ($str236 -notmatch 'for \(int32_t i = from0; i <= hlen - nlen; i\+\+\) \{') {
+    $bad += "S38 the search core must scan by real lengths"
+}
+$findBody237 = ''
+if ($str236 -match '(?s)int32_t vb6_TextFind\(.*?\n\}') { $findBody237 = $Matches[0] }
+if ($findBody237 -match 'vb6_TextCmpSpan|sa\[ka\+\+\]') {
+    $bad += "S38 the search core must not strip NULs"
+}
+if (@([regex]::Matches($findBody237, 'towlower\(')).Count -lt 2) {
+    $bad += "S38 the text search must fold case per character"
+}
+if (@([regex]::Matches($runnerText, 'b260_search_text_nul\\B260Res\.vbp')).Count -ne 2) {
+    $bad += "S38 b260 is not run on both arches"
+}
+
+# ---- S39: Replace 原样返回时必须按长度复制 (账 §11.238 第二百五十六刀) ----
+# 真机 P377 R2: `Replace("a" & Chr$(0) & "B", "b", "X", 1, -1, 0)` 没命中 ⇒ 原样 3 字符。
+# 旧实现走 SysAllocString 语义的 vb6_BSTR_FromStr, 在内嵌 NUL 处截成 1 字符。
+$repBody239 = ''
+if ($str236 -match '(?s)BSTR vb6_Replace\(.*?\n\}') { $repBody239 = $Matches[0] }
+if ($repBody239.Length -gt 0) {
+    if ($repBody239 -match 'vb6_BSTR_FromStr\(expr\)') {
+        $bad += "S39 vb6_Replace must copy expr by length"
+    }
+    if (@([regex]::Matches($repBody239, 'vb6_BSTR_FromBSTR\(expr\)')).Count -lt 3) {
+        $bad += "S39 vb6_Replace needs length-aware copies at all unchanged returns"
+    }
+} else {
+    $bad += "S39 vb6_Replace body not found"
+}
+if (@([regex]::Matches($runnerText, 'b261_replace_nul\\B261Res\.vbp')).Count -ne 2) {
+    $bad += "S39 b261 is not run on both arches"
+}
+
+# ---- S40: Like 的 `*` 回溯按长度走 (账 §11.239 第二百五十七刀) ----
+# 真机 P383: `("a"&z&"b"&z&"c") Like "a*b*c"` = True、`("" Like "*")` = True、`(z Like "#")` = False。
+# `*` 的回溯必须吃下含 NUL 的任意前缀 —— 一旦退回 wcslen/wcschr 就会在首个 NUL 处断。
+if ($str236 -notmatch 'static int likeMatchSpan\(const wchar_t\* src, int32_t sn, const wchar_t\* pat, int32_t pn,') {
+    $bad += "S40 likeMatchSpan must take explicit lengths"
+}
+$likeBody239 = ''
+if ($str236 -match '(?s)static int likeMatchSpan\(.*?\n\}') { $likeBody239 = $Matches[0] }
+if ($likeBody239.Length -eq 0) {
+    $bad += "S40 likeMatchSpan body not found"
+} elseif ($likeBody239 -match 'wcslen\(|wcschr\(|wcsstr\(') {
+    $bad += "S40 likeMatchSpan must not go back to NUL-terminated scanning"
+}
+if (@([regex]::Matches($runnerText, 'b262_like_star_nul\\B262Res\.vbp')).Count -ne 2) {
+    $bad += "S40 b262 is not run on both arches"
+}
+
+# ---- S41: Is 落在比较档、逻辑运算在其后 (账 §11.240 第二百五十八刀) ----
+# 真机 P384: `Not o1 Is o2` = False（解析成 Not (o1 Is o2)）、`(o1 Is o1) And 1` = 1（整数位运算）。
+# 一旦 Is 被挪回逻辑档或提到算术之前, 这两格必错。
+if ($parserText -notmatch '\{ TokenKind::Is,\s+8,\s+9 \}') {
+    $bad += "S41 the Is operator must sit in the comparison tier (8,9)"
+}
+if ($parserText -match '\{ TokenKind::Is,\s+22,\s+23 \}') {
+    $bad += "S41 the Is operator drifted back to the old tier"
+}
+if (@([regex]::Matches($runnerText, 'b263_is_logical\\B263Res\.vbp')).Count -ne 2) {
+    $bad += "S41 b263 is not run on both arches"
+}
+
+# ---- S42: 字符组里 `]` 的两种身份 (账 §11.241 第二百五十九刀) ----
+# 真机 P385/P387: `("]" Like "[]]")` = True（字面成员）；`("]" Like "[]]")` 之外的
+# `[]` / `[]a]` / `[]-a]` 是空组，不匹配任何字符（取反也不匹配）。
+if ($likeBody239.Length -gt 0) {
+    if (-not $likeBody239.Contains("pat[pi] == L']' && pat[pi + 1] == L']'")) {
+        $bad += "S42 the literal-] member case must stay explicit"
+    }
+    if ($likeBody239.Contains('firstMember')) {
+        $bad += "S42 the old firstMember flag must be gone"
+    }
+} else {
+    $bad += "S42 likeMatchSpan body not found"
+}
+if (@([regex]::Matches($runnerText, 'b264_like_groups\\B264Res\.vbp')).Count -ne 2) {
+    $bad += "S42 b264 is not run on both arches"
+}
+
+# ---- S43: T1 自包含副本与 tests\ 的字面量面 (2026-11-29 schedule 红 46206459533) ----
+# tests_github\t1_cases\ 是 2026-09-20 从 tests\ **复制**的一份自包含清单 (见 run_t1.ps1 头注),
+# 语义一刀改了针脚就得两边一起改: §11.229 让 `On Error GoTo 0` 也清 Err, 程序写出的 a=0 全对,
+# 而 T1 那份副本还钉着旧的 a=5 —— 16 条 InStr 全假, 两条 t1 用例 (x64/x86) 一起红。
+# 判据: 同名夹具里, T1 副本**代码**中的字面量若 tests\ 副本已没有, 就是一枚可能过期的针脚。
+$t1Dir = Join-Path $root "tests_github\t1_cases"
+$t1Pairs = 0
+# 允许清单: "<文件名>|<字面量>" —— 每条都要写清为什么它不是针脚
+$t1Allow = @{ "test_err_obj.bas|/6" = "Debug.Print 里 passCount 后面的分隔符, 不是针脚" }
+function Get-CodeLiterals([string]$path) {
+    $set = New-Object 'System.Collections.Generic.HashSet[string]'
+    $re = [regex]'"((?:[^"\r\n]|"")*)"'
+    foreach ($line in [IO.File]::ReadAllLines($path)) {
+        $code = $line
+        $inStr = $false
+        for ($i = 0; $i -lt $line.Length; $i++) {
+            $c = $line[$i]
+            if ($inStr) { if ($c -eq [char]34) { $inStr = $false }; continue }
+            if ($c -eq [char]34) { $inStr = $true; continue }
+            if ($c -eq [char]39) { $code = $line.Substring(0, $i); break }
+        }
+        foreach ($m in $re.Matches($code)) { [void]$set.Add(($m.Groups[1].Value -replace '""', '"')) }
+    }
+    return $set
+}
+if (Test-Path $t1Dir) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $t1Dir -Filter *.bas -File)) {
+        $peer = Join-Path (Join-Path $root "tests") $f.Name
+        if (-not (Test-Path $peer)) { continue }
+        $t1Pairs++
+        $t1Lits = Get-CodeLiterals $f.FullName
+        $tsLits = Get-CodeLiterals $peer
+        foreach ($lit in $t1Lits) {
+            if ($tsLits.Contains($lit)) { continue }
+            if ($t1Allow.ContainsKey($f.Name + "|" + $lit)) { continue }
+            $bad += "S43 the T1 copy of $($f.Name) still carries '$lit' that tests\ no longer has (stale needle?)"
+        }
+    }
+}
+if ($t1Pairs -lt 30) {
+    $bad += "S43 the T1 fixture pairs were not found ($t1Pairs)"
+}
+# ---- S44: Like 的退化区间 / 未闭合组 / 空组宽度 (账 §11.242 第二百六十刀) ----
+# 真机 P388/P389/P390/P391: `[c-a]` / `[a-9]` / `[a--]` 与未闭合的 `[abc` / `[a-` / `[!`
+# 都是 Err 93 (Invalid pattern string), 抛点在组被求值那一刻 (前面失配或输入已尽不抛;
+# 取反组已命中先答 False)。空组 `[]` 是零宽成功, 取反的空组 `[!]` 谁也不匹配。
+if ($likeBody239.Length -gt 0) {
+    if (-not $likeBody239.Contains('vb6_RaiseError(93')) {
+        $bad += "S44 an unparsable pattern must raise 93"
+    }
+    if (-not $likeBody239.Contains('badRange')) {
+        $bad += "S44 the reversed range must be detected"
+    }
+    if (-not $likeBody239.Contains('if (!members) {')) {
+        $bad += "S44 the empty group must be zero-width, not a hard no-match"
+    }
+    if ($likeBody239.Contains('if (!members) return 0;')) {
+        $bad += "S44 the old hard no-match for an empty group must be gone"
+    }
+} else {
+    $bad += "S44 likeMatchSpan body not found"
+}
+if (@([regex]::Matches($runnerText, 'b265_like_ranges\\B265Res\.vbp')).Count -ne 2) {
+    $bad += "S44 b265 is not run on both arches"
+}
 if ($bad.Count -ne 0) {
     foreach ($b in $bad) { Write-Host ("FAIL " + $b) -ForegroundColor Red }
     exit 1
 }
-Write-Host "PASS float_to_int_round (S1 one helper, S2 one round(), S3 CLng/CInt same source, S4 four float-ish types gated, S5 two emission paths, S6 census clean, S7 one target-type answer, S8 no identifier-only gate)"
+Write-Host "PASS float_to_int_round (S1 one helper, S2 one round() in vb6_RoundHalfEven, S3 CLng/CInt same source, S4 four float-ish types gated, S5 two emission paths, S6 census clean, S7 one target-type answer, S8 no identifier-only gate, S9 Round banker + 0..22, S10 Hex/Oct narrow through CLng at the call site, S11 Hex/Oct width follows the carrier, S12 Sgn gate is the strict extract, S13 whole-array Hex/Oct is error 13, S14 Abs/Int/Fix strict on every non-Variant face, S15 Variant store aborts the whole statement on any raise, S16 CStr of a whole Variant slot is the strict extract on every consumer face, S17 Hex/Oct text carrier goes through the strict parse, S18 Err.Source is the project name on every runtime raise, S19 Err.Source/Err.Description assignment face, S20 Err.HelpFile/HelpContext + five-argument Raise, S21 Hex/Oct 64-bit carrier rung, S22 Hex/Oct pointer-width rung, S23 Err default-description table, S24 Error(n) function face, S25 vbNullString null-pointer fidelity, S26 the & operator against Null/Empty, S27 the + operator against Null/Empty, S28 the + operator between a string and a number, S29 Null in & over array elements and UDT/With members, S30 On Error GoTo 0 clears Err and keeps its resume point, S31 the Mid statement edges, S32 the Mid statement remaining edges, S33 the fixed-length string assignment paths and their grid, S34 the string comparison byte length, S35 the text-mode NUL stripping, S36 the search face against embedded NUL, S37 the Like/Is comparison tier, S38 the text-mode search keeping NULs, S39 Replace copying by length, S40 the Like star backtracking by length, S41 Is in the comparison tier, S42 the ] member identity in Like groups, S43 the T1 fixture needle sync, S44 the Like pattern errors and the zero-width empty group)"

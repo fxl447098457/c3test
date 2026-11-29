@@ -3116,6 +3116,15 @@ void CCodeGen::emitBstrSlotStore(const std::string& target, Expr* rhs,
             }
         }
     }
+    // §11.225 (第二百四十三刀): `&` 的**两侧都能是 Null** 那一壳发回来的是 Variant
+    // （`vb6_AmpVar`，静态档见 inferExprType），与变体槽同一条收口: String 目标收到
+    // Null 报 94、且目标一字不动（真机 .temp/k233p/P352 的 B1）。不接这一句时，
+    // 下面按“自有临时串”那条会把 Variant 裸交给 vb6_BSTR_AssignMove ⇒ cl C2440。
+    if (!valueIsVariant && rhs && rhs->kind == ASTNodeKind::BinaryExpr
+        && static_cast<BinaryExpr&>(*rhs).op == BinaryOp::Concat
+        && inferExprType(*rhs) == Vb6Type::Variant) {
+        valueIsVariant = true;
+    }
     if (valueIsVariant) {
         // C30-11 第七十三刀 (§B221): Variant 右值 → String 槽走**严格**出口。
         // 读数 (探针 E6/E7/E8): `s = Trim(Null)` / `s = Len(Null)` / `s = Null` 在真 VB6
@@ -3531,9 +3540,12 @@ static bool b167TopIsCall(const std::string& s, size_t at) {
 // `return vb6_err.description;` / `return vb6_err.source;` / `return v->bstrVal;`, 既不 SysAllocString
 // 也不 Copy), 由第 58 道哨兵的 Q6 与 RTL 双向对钉(漏一名、多一名、名单外的新借名都当场红)。
 // 这三枚都不许被当成现造的: 槽一旦接管, 槽的 Clear 放掉的是 Err / 宿主自己那只块。
+// §11.219 (第二百三十六刀): 第五枚同形 —— `vb6_ErrHelpFile` 也是 `return vb6_err.helpFile;`
+// (与 description/source 那对同一个结构体、同一条“赋值存副本、读侧交回原件”的口径)。
 static const char* kBorrowedBstrExports167[] = {
     "vb6_ErrDescription",
     "vb6_ErrSource",
+    "vb6_ErrHelpFile",
     "vb6_ho_variantToBstr",
 };
 
@@ -3562,6 +3574,42 @@ bool CCodeGen::variantRhsOwnsValue(Expr* rhs, const std::string& rawC) const {
         if (knownVariantVars_.count(Symbol::toLower(
                 static_cast<const IdentifierExpr&>(*rhs).name)) > 0)
             return false;
+    }
+    if (rhs && !exprHasLateBoundComRead(rhs)) {
+        // 判据只认「这确实是一枚 Variant **字段**」, 不认「源码里长得像左值」:
+        //   · 晚绑定成员读 (`at.value`) 交回的是一枚**新造**的 Variant (vb6_VariantFromComResult
+        //     / vb6_ComGet*Prop …), 所有权随这一句转移 —— 那不是槽;
+        //   · On Error 站现造的 `_vsN` 暂存同理 (转移, 不是槽)。
+        // 这两族按槽判会把所有权判反 (cvp_emitc_variant_fallback 与 b251..b255 的形状针钉的
+        // 就是它们那一形)。
+        //
+        // 账 #305 §11.134 (第一百五十三刀): 形④ 的**字段**那一格。
+        //
+        // `V = mV` (类里 `Private mV As Variant`) 以前落进 true 那一支:
+        // `knownVariantVars_` 只登记**本地** Variant, 而类里的字段在 C 里是
+        // `me->mV`、在 AST 里是一枚 IdentifierExpr(不带 `me->`) ⇒ 一眼看上去「自有」
+        // ⇒ 发 `vb6_VariantClear(&ret); ret = vb6_VariantFromValue(me->mV);`，
+        // 而 `vb6_VariantFromValue` 对 vb6_VARIANT 实参是 `vb6_VariantIdentity`
+        // (纯浅拷贝: 不 AddRef、不拷 BSTR) ⇒ 调用方拿到的那一枚与字段**共用**同一个对象。
+        //
+        // 实测 (tests/b153): `Set got = h.V` 之后 `Set got = Nothing` 就把字段还握着的那枚
+        // 实例拆了 (Terminate 发生在持有者出厂**之前**), 字段里留一根悬垂指针。
+        //
+        // 口径: 只要右值是**一枚槽** (本地/形参/字段/UDT 成员，即 inferExprType 答 Variant
+        // 的左值形)，就答 false ⇒ 走 `vb6_VariantAssign`(Clear + 深拷贝)。
+        // 只有**调用**(函数/属性 Get 交回的临时量)才「自有」—— 那不是左值形，不在这里接管。
+        if (rhs->kind == ASTNodeKind::IdentifierExpr) {
+            // 裸名 = 本模块字段 (隐式 me->): 问类成员表, 问不到就是别的什么, 不接管。
+            const std::string nm =
+                Symbol::toLower(static_cast<const IdentifierExpr&>(*rhs).name);
+            if (classVariantMembers_.count(nm) || classVariantMembers_.count("m_" + nm))
+                return false;
+        } else if (rhs->kind == ASTNodeKind::MemberAccessExpr) {
+            // `Me.f` / `<类引用>.f`: 问 driver 注入的工程级字段档表。
+            auto& ma = static_cast<const MemberAccessExpr&>(*rhs);
+            const std::string cls = ma.object ? inferClassTypeOfExpr(*ma.object) : std::string();
+            if (!cls.empty() && classFieldIsVariantSlot(cls, ma.memberName)) return false;
+        }
     }
     // §B167 形⑪ (本刀): 右值是一处借来的串存储。
     return !exprBorrowsBstrStorage(rhs, rawC);
@@ -3897,6 +3945,31 @@ bool CCodeGen::isNarrowIntExpr(const Expr* e) const {
     return false;
 }
 
+// §11.210 (第二百二十七刀): 拆 `pre<inner>)` —— pre 自带左括号，右括号必须配平到串尾。
+// 两个装箱站（mathNullFamilyV / boxToVariant 那张 k64 表）共用：`Hex(<整只槽>)` 在
+// **字符串上下文**里发的是 `vb6_HexSlot(v)`（宽度按 vt，真机 P308），而在**变体上下文**
+// 里同一个调用必须换成 Null 保全的 `vb6_HexV(v)`（真机 P310：IsNull(Hex(Null))=True）。
+// 两种消费面同一个发射形状，所以判据要认两种形状 —— 但仍只在一个地方认。
+static bool splitOneArgSlotCall(const std::string& cExpr, const std::string& pre,
+                                std::string* inner) {
+    size_t s = 0;
+    while (s < cExpr.size() && (cExpr[s] == '(' || cExpr[s] == ' ')) s++;
+    if (cExpr.compare(s, pre.size(), pre) != 0) return false;
+    if (cExpr.size() < s + pre.size() + 2) return false;
+    int depth = 1;
+    for (size_t k = s + pre.size(); k < cExpr.size(); ++k) {
+        if (cExpr[k] == '(') depth++;
+        else if (cExpr[k] == ')') {
+            if (--depth == 0) {
+                if (k != cExpr.size() - 1) return false;
+                *inner = cExpr.substr(s + pre.size(), k - (s + pre.size()));
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 // C30-11 第六十四刀: Abs/Int/Fix/Hex/Oct 的「Null 进、Null 出」变体位判据。
 //
 // 这两站（wrapVariantValue 存储站 / boxToVariant 实参站）都要先问这一句，且在**各自的
@@ -3911,28 +3984,70 @@ bool CCodeGen::isNarrowIntExpr(const Expr* e) const {
 static std::string mathNullFamilyV(const ASTNode* node, const std::string& cExpr) {
     if (!node || node->kind != ASTNodeKind::IndexOrCallExpr) return std::string();
     const auto& call = static_cast<const IndexOrCallExpr&>(*node);
-    if (call.positional.size() != 1 || !call.callee
-        || call.callee->kind != ASTNodeKind::IdentifierExpr) return std::string();
+    if (!call.callee || call.callee->kind != ASTNodeKind::IdentifierExpr) return std::string();
     const std::string fn = Symbol::toLower(
         static_cast<const IdentifierExpr&>(*call.callee).name);
-    static const struct { const char* vb; const char* pre; const char* out; } kTbl[] = {
-        {"abs", "vb6_Abs(vb6_VariantToDouble(", "vb6_AbsV("},
-        {"int", "vb6_Int(vb6_VariantToDouble(", "vb6_IntV("},
-        {"fix", "vb6_Fix(vb6_VariantToDouble(", "vb6_FixV("},
-        {"hex", "vb6_Hex(vb6_VariantToLong(",   "vb6_HexV("},
-        {"oct", "vb6_Oct(vb6_VariantToLong(",   "vb6_OctV("},
+    // §11.207 (第二百二十四刀): Round 带 0..1 个位数实参，下面那张单参表接不住。
+    // 真机 .temp/k224p/P298 / P300 的 vI..vN 七格：变体载体上的 Round 也保子类型。
+    // 作法：从 `vb6_Round(vb6_VariantToDouble(` 之后按括号配平取出第一实参正文，
+    // 剩下尾巴是 ")" 位数就缺省为 0，是 ", n)" 就照抄——与表里那四枚同一个出口。
+    if (fn == "round" && call.positional.size() <= 2) {
+        static const std::string preR = "vb6_Round(vb6_VariantToDouble(";
+        size_t sR = 0;
+        while (sR < cExpr.size() && (cExpr[sR] == '(' || cExpr[sR] == ' ')) sR++;
+        if (cExpr.compare(sR, preR.size(), preR) == 0) {
+            const size_t pR = sR + preR.size();
+            int depthR = 1;
+            size_t kR = pR;
+            for (; kR < cExpr.size(); ++kR) {
+                if (cExpr[kR] == '(') depthR++;
+                else if (cExpr[kR] == ')') { if (--depthR == 0) break; }
+            }
+            if (kR < cExpr.size()) {
+                std::string innerR = cExpr.substr(pR, kR - pR);
+                std::string tailR = cExpr.substr(kR + 1);
+                if (!tailR.empty() && tailR.back() == ')') tailR.pop_back();
+                if (tailR.empty()) tailR = ", 0";
+                return "vb6_RoundV(" + innerR + tailR + ")";
+            }
+        }
+        return std::string();
+    }
+    if (call.positional.size() != 1) return std::string();
+    // §11.210: 整只槽那一形（字符串上下文里宽度按 vt 发成 vb6_HexSlot）——
+    // 装箱时同样要换成 Null 保全的 vb6_HexV。
+    {
+        std::string innerSlot;
+        if (fn == "hex" && splitOneArgSlotCall(cExpr, "vb6_HexSlot(", &innerSlot))
+            return "vb6_HexV(" + innerSlot + ")";
+        if (fn == "oct" && splitOneArgSlotCall(cExpr, "vb6_OctSlot(", &innerSlot))
+            return "vb6_OctV(" + innerSlot + ")";
+    }
+    static const struct { const char* vb; const char* pre; const char* pre2; const char* out; } kTbl[] = {
+        {"abs", "vb6_Abs(vb6_VariantToDouble(", "vb6_Abs(vb6_DblStrict(", "vb6_AbsV("},
+        {"int", "vb6_Int(vb6_VariantToDouble(", "vb6_Int(vb6_DblStrict(", "vb6_IntV("},
+        {"fix", "vb6_Fix(vb6_VariantToDouble(", "vb6_Fix(vb6_DblStrict(", "vb6_FixV("},
+        {"hex", "vb6_Hex(vb6_VariantToLong(",   nullptr,                  "vb6_HexV("},
+        {"oct", "vb6_Oct(vb6_VariantToLong(",   nullptr,                  "vb6_OctV("},
     };
     for (const auto& m : kTbl) {
         if (fn != m.vb) continue;
-        const std::string pre = m.pre;
-        size_t s = 0;
-        while (s < cExpr.size() && (cExpr[s] == '(' || cExpr[s] == ' ')) s++;
-        if (cExpr.compare(s, pre.size(), pre) == 0
-            && cExpr.size() >= s + pre.size() + 2 && cExpr.back() == ')') {
-            // 尾部两层右括号（一层提取、一层调用）一并剥掉。
-            std::string inner = cExpr.substr(s + pre.size(),
-                                             cExpr.size() - s - pre.size() - 2);
-            return std::string(m.out) + inner + ")";
+        // §11.213 (第二百三十刀): 发码站现在把整只槽的数值提取换成 vb6_DblStrict
+        // （字符串/拼接/数值面严格：Null ⇒ 94、文本 ⇒ 13），变体面上那同一形
+        // 必须先改道到 *V 出口（真机 P323 W1：`w = Abs(Null)` 仍是 Null）——
+        // 所以同一枚出口认两个前缀。所有行都不许只剩一个前缀可认。
+        for (const char* preRaw : {m.pre, m.pre2}) {
+            if (!preRaw) continue;
+            const std::string pre = preRaw;
+            size_t s = 0;
+            while (s < cExpr.size() && (cExpr[s] == '(' || cExpr[s] == ' ')) s++;
+            if (cExpr.compare(s, pre.size(), pre) == 0
+                && cExpr.size() >= s + pre.size() + 2 && cExpr.back() == ')') {
+                // 尾部两层右括号（一层提取、一层调用）一并剥掉。
+                std::string inner = cExpr.substr(s + pre.size(),
+                                                 cExpr.size() - s - pre.size() - 2);
+                return std::string(m.out) + inner + ")";
+            }
         }
     }
     return std::string();
@@ -4400,7 +4515,26 @@ std::string CCodeGen::wrapVariantValue(ASTNode* valueNode, const std::string& cE
     // 于是 vb6_VariantLong(载体指针) → C 侧只是警告, 指针被截断成 int32, 运行期才炸。
     if (valueNode->kind == ASTNodeKind::IndexOrCallExpr
         && isWholeArrayRef(static_cast<const Expr*>(valueNode))) {
-        return "vb6_VariantArray((void*)" + cExpr + ")";
+        // 账 §11.180 (第一百九十七刀): 落带元素档的装箱口 —— 未分配/已 Erase 的数组
+        // 装进 Variant 时真机仍答声明的元素档 (P233: `Long()` 是 8195，不是 8204)。
+        // 元素档问**声明那张表** arrayElemTypes_（声明站与 ReDim 站共用的唯一一份）；
+        // 查不到再回落 inferExprType 掩掉 Array 位那一档，认不出的档回落 vb6_sa_variant
+        // = 8204，即改前的答案。
+        Vb6Type e197w = Vb6Type::Variant;
+        if (valueNode->kind == ASTNodeKind::IndexOrCallExpr) {
+            const auto& ic197 = static_cast<const IndexOrCallExpr&>(*valueNode);
+            if (ic197.callee && ic197.callee->kind == ASTNodeKind::IdentifierExpr) {
+                const std::string nm197 = Symbol::toLower(
+                    static_cast<const IdentifierExpr&>(*ic197.callee).name);
+                auto it197 = arrayElemTypes_.find(nm197);
+                if (it197 != arrayElemTypes_.end()) e197w = it197->second;
+            }
+        }
+        if (e197w == Vb6Type::Variant) {
+            e197w = static_cast<Vb6Type>(static_cast<uint16_t>(inferExprType(static_cast<Expr&>(*valueNode)))
+                                         & ~static_cast<uint16_t>(Vb6Type::Array));
+        }
+        return "vb6_VariantArrayTyped((void*)" + cExpr + ", " + mapSaElemType(e197w) + ")";
     }
     
     // 账 #305 §B163 (第五十一刀): **裸数组名当右值**（`Dim v As Variant: v = mL`，无括号那一形）。
@@ -4422,8 +4556,17 @@ std::string CCodeGen::wrapVariantValue(ASTNode* valueNode, const std::string& cE
         std::string lowerB163 = Symbol::toLower(idB163.name);
         if (isArrayCarrierArgName(lowerB163, cExpr)) {
             auto itB163 = arrayDimCounts_.find(lowerB163);
-            if (itB163 != arrayDimCounts_.end() && itB163->second <= 1)
-                return "vb6_VariantFromValue(" + cExpr + ")";
+            if (itB163 != arrayDimCounts_.end() && itB163->second <= 1) {
+                // 账 §11.180 (第一百九十七刀): 同上 —— 裸数组名装箱带元素档。
+                Vb6Type e197n = Vb6Type::Variant;
+                auto it197 = arrayElemTypes_.find(lowerB163);
+                if (it197 != arrayElemTypes_.end()) e197n = it197->second;
+                if (e197n == Vb6Type::Variant) {
+                    e197n = static_cast<Vb6Type>(static_cast<uint16_t>(inferExprType(static_cast<Expr&>(*valueNode)))
+                                                 & ~static_cast<uint16_t>(Vb6Type::Array));
+                }
+                return "vb6_VariantArrayTyped((void*)" + cExpr + ", " + mapSaElemType(e197n) + ")";
+            }
         }
     }
 
@@ -4487,6 +4630,12 @@ std::string CCodeGen::wrapVariantValue(ASTNode* valueNode, const std::string& cE
         // 末尾 boxToVariant 逐字相同（发码不变），只有 Int/Fix/Abs 这族由 VT_R8 变 VT_I2。
         // ⚠ `Abs(v)`（Variant 实参）依旧不在内：静态不可知，要 RTL 按运行时子类型答，
         //   那是另一刀（台账 §11.20 记着）。
+        // 账 #305 §11.161 (第一百七十八刀): 裸 Currency 变量先问身份表，再走下面的
+        // 类型表 —— 那张表对 Currency 只能答 Double（C 侧同为 double）。
+        {
+            std::string curBox178 = currencyVariantBox(static_cast<Expr*>(valueNode), cExpr);
+            if (!curBox178.empty()) return curBox178;
+        }
         if (isNarrowIntExpr(static_cast<const Expr*>(valueNode)))
             return "vb6_VariantInt((int16_t)(" + cExpr + "))";
         // <vbeclipse>: 这张表只留"与 _Generic 结果一致"的四档 (String/Long/Integer/Double)。
@@ -4500,10 +4649,21 @@ std::string CCodeGen::wrapVariantValue(ASTNode* valueNode, const std::string& cE
                 // `As Integer` 变量符号表记成 Long), 不在这一站抢装 VT_I4 —— 交给末尾那个
                 // 唯一权威 boxToVariant (判据 = isNarrowIntExpr, 两位共用一处)。
                 if (isNarrowIntExpr(static_cast<const Expr*>(valueNode))) break;
-                return "vb6_VariantLong(" + cExpr + ")";
+                // §11.207 (第二百二十四刀): **整枚数组**不在此列 —— `VarType(d)` 里 d 是
+                // 载体描述符, 该答 vtArray|vt<元素> (8195/8194/8197…), 强装成 VT_I4/I2 就
+                // 只剩 3/2 (实测 tests/k483_redim_member_elem 的 K483-long-vt / K483-int-vt)。
+                if (isWholeArrayRef(static_cast<const Expr*>(valueNode))
+                    || isSafeArrayCarrier(cExpr)) break;
+                // §11.207: 显式收窄 —— `vb6_Abs(l)` 这类 C 侧返回 double 的调用，不 cast
+                // 就会让 _Generic 猜成 VT_R8（真机 AL/IL/FL/RL 全要求 3|Long）。
+                return "vb6_VariantLong((int32_t)(" + cExpr + "))";
             // `Dim i As Integer` / CInt(...) 这一族以前也装成 VT_I4 (同一行 d121 的
             // int=3)。VB6 对 Integer 就是 VT_I2 —— 显式收窄, 不靠 _Generic 猜 short。
-            case Vb6Type::Integer:   return "vb6_VariantInt((int16_t)(" + cExpr + "))";
+            // 整枚数组同一句排除（见上）。
+            case Vb6Type::Integer:
+                if (isWholeArrayRef(static_cast<const Expr*>(valueNode))
+                    || isSafeArrayCarrier(cExpr)) break;
+                return "vb6_VariantInt((int16_t)(" + cExpr + "))";
             case Vb6Type::Double:    return "vb6_VariantDouble(" + cExpr + ")";
             default: break;
         }
@@ -4566,6 +4726,29 @@ bool CCodeGen::cExprIsVariantCarrier(const std::string& cExpr) const {
 //          vb6_VariantObject —— 类型那一问 (§B136 第二十八刀) 答了句柄, 这一路不吃它
 // 不显式改写的 (Integer/Long/Double/String/Object) 在 _Generic 下与 VB6 同档, 保持
 // 原样以免动到存量发码。
+// 账 §11.181 (第一百九十八刀): Date 数组的**元素**装进 Variant 要答 VT_DATE (VarType 7 /
+// TypeName "Date"), 而元素在 C 侧就是 double (VB6_SA_AT(double, q, i)) —— _Generic 只能答
+// VT_R8。这一问按声明那张表 arrayElemTypes_ (与第一百九十七刀同一份) 认出「Date 数组的
+// 一枚元素」, 再把标签补上。真机 P234: C3 elem vt=7 tn=Date。
+// §11.184 (第二百零一刀): 上一刀只认一维单下标, 多维那形留在原档 —— 真机
+// `.temp/k201p/p243.txt` 的对照读数 (T1 标量 / T2 一维动态 / T3 一维静态 全答 7/Date,
+// T4 二维静态答 5/Double) 说明差额只在**秩**上, 元素声明与 C 侧 double 槽都一样。
+// 故这里也按「秩 ≥ 1 且声明是 Date 数组」认, 不再按秩分叉。
+std::string CCodeGen::dateElemVariantBox(const Expr* expr, const std::string& cExpr) const {
+    if (!expr || expr->kind != ASTNodeKind::IndexOrCallExpr) return std::string();
+    /* 幂等: 实参站与存储站会各问一次装箱 (wrapVariantValue 末尾就交回 boxToVariant),
+       第二问拿到的是已经包好的文本 —— 再包一层就成 vb6_VariantDate(vb6_VARIANT) (C2440)。 */
+    if (cExpr.rfind("vb6_VariantDate(", 0) == 0) return std::string();
+    const auto& ic198 = static_cast<const IndexOrCallExpr&>(*expr);
+    if (!ic198.callee || ic198.callee->kind != ASTNodeKind::IdentifierExpr) return std::string();
+    if (ic198.positional.empty()) return std::string();
+    const std::string nm198 = Symbol::toLower(
+        static_cast<const IdentifierExpr&>(*ic198.callee).name);
+    auto it198 = arrayElemTypes_.find(nm198);
+    if (it198 == arrayElemTypes_.end() || it198->second != Vb6Type::Date) return std::string();
+    return "vb6_VariantDate((double)(" + cExpr + "))";
+}
+
 std::string CCodeGen::boxToVariant(Expr* expr, const std::string& cExpr) const {
     // C30-11 第六十五刀: 实参站的比较符 Null 传播（与存储站同一个判据）。
     {
@@ -4626,6 +4809,19 @@ std::string CCodeGen::boxToVariant(Expr* expr, const std::string& cExpr) const {
         std::string viewBox171b = legacyViewBoxExpr(expr, cExpr);
         if (!viewBox171b.empty()) return viewBox171b;
     }
+    // 账 #305 §11.161 (第一百七十八刀): 实参站的同一问、同一出口（裸 Currency 变量
+    // 交给 ByVal Variant 形参时 VB6 给 VT_CY —— 探针 P12/P14）。
+    {
+        std::string curBox178 = currencyVariantBox(expr, cExpr);
+        if (!curBox178.empty()) return curBox178;
+    }
+    // 账 §11.181 (第一百九十八刀): 这里多问一问「这是不是 Date 数组的一枚元素」。
+    // 为什么必须在装箱站问: 元素在 C 侧就是 double (VB6_SA_AT(double, q, i)), 标签丢了;
+    // 真机 P234: `v = q(1)` / `TypeName(q(0))` / For Each 全部答 VT_DATE(7) / "Date"。
+    {
+        std::string db198 = dateElemVariantBox(expr, cExpr);
+        if (!db198.empty()) return db198;
+    }
     if (!expr) return "vb6_VariantFromValue(" + cExpr + ")";
     // 已经是 VARIANT 的表达式交给 _Generic 的 vb6_VariantIdentity 档恒等直传,
     // 绝不再按 VB 类型强装 (否则就是上面那条双装)。
@@ -4657,24 +4853,65 @@ std::string CCodeGen::boxToVariant(Expr* expr, const std::string& cExpr) const {
             //   还要再问一句 inferExprType(实参)==Variant，而这个推断对 `Dim nv As Variant`
             //   的局部答不出 Variant ⇒ 整条路根本没走到（本刀实测：改前发码仍是
             //   vb6_VariantDouble(vb6_Abs(vb6_VariantToDouble(nv)))，Abs(Null) 给 0）。
-            static const struct { const char* vb; const char* pre; const char* out; } k64[] = {
-                {"abs", "vb6_Abs(vb6_VariantToDouble(", "vb6_AbsV("},
-                {"int", "vb6_Int(vb6_VariantToDouble(", "vb6_IntV("},
-                {"fix", "vb6_Fix(vb6_VariantToDouble(", "vb6_FixV("},
-                {"hex", "vb6_Hex(vb6_VariantToLong(",   "vb6_HexV("},
-                {"oct", "vb6_Oct(vb6_VariantToLong(",   "vb6_OctV("},
+            static const struct { const char* vb; const char* pre; const char* pre2; const char* out; } k64[] = {
+                {"abs", "vb6_Abs(vb6_VariantToDouble(", "vb6_Abs(vb6_DblStrict(", "vb6_AbsV("},
+                {"int", "vb6_Int(vb6_VariantToDouble(", "vb6_Int(vb6_DblStrict(", "vb6_IntV("},
+                {"fix", "vb6_Fix(vb6_VariantToDouble(", "vb6_Fix(vb6_DblStrict(", "vb6_FixV("},
+                {"hex", "vb6_Hex(vb6_VariantToLong(",   nullptr,                  "vb6_HexV("},
+                {"oct", "vb6_Oct(vb6_VariantToLong(",   nullptr,                  "vb6_OctV("},
             };
+            // §11.210: 字符串上下文里发出去的那一形（vb6_HexSlot）在这里也要换成
+            // Null 保全的 vb6_HexV —— 两个消费面（BSTR / VARIANT）同一个发射形状。
+            {
+                std::string innerSlot64;
+                if (fn64 == "hex" && splitOneArgSlotCall(cExpr, "vb6_HexSlot(", &innerSlot64))
+                    return "vb6_HexV(" + innerSlot64 + ")";
+                if (fn64 == "oct" && splitOneArgSlotCall(cExpr, "vb6_OctSlot(", &innerSlot64))
+                    return "vb6_OctV(" + innerSlot64 + ")";
+            }
             for (const auto& m64 : k64) {
                 if (fn64 != m64.vb) continue;
-                const std::string pre64 = m64.pre;
-                size_t s64 = 0;
-                while (s64 < cExpr.size() && (cExpr[s64] == '(' || cExpr[s64] == ' ')) s64++;
-                if (cExpr.compare(s64, pre64.size(), pre64) == 0
-                    && cExpr.size() >= s64 + pre64.size() + 2 && cExpr.back() == ')') {
-                    // 尾部两层右括号（一层提取、一层调用）一并剥掉。
-                    std::string inner64 = cExpr.substr(s64 + pre64.size(),
-                                                       cExpr.size() - s64 - pre64.size() - 2);
-                    return std::string(m64.out) + inner64 + ")";
+                // §11.213: 与 mathNullFamilyV 那张表同一形（两个消费面一个出口，
+                // 两个前缀都认 —— 见那一处的说明）。
+                for (const char* pre64Raw : {m64.pre, m64.pre2}) {
+                    if (!pre64Raw) continue;
+                    const std::string pre64 = pre64Raw;
+                    size_t s64 = 0;
+                    while (s64 < cExpr.size() && (cExpr[s64] == '(' || cExpr[s64] == ' ')) s64++;
+                    if (cExpr.compare(s64, pre64.size(), pre64) == 0
+                        && cExpr.size() >= s64 + pre64.size() + 2 && cExpr.back() == ')') {
+                        // 尾部两层右括号（一层提取、一层调用）一并剥掉。
+                        std::string inner64 = cExpr.substr(s64 + pre64.size(),
+                                                           cExpr.size() - s64 - pre64.size() - 2);
+                        return std::string(m64.out) + inner64 + ")";
+                    }
+                }
+            }
+            // §11.208 (第二百二十五刀): Round 有 0..1 个位数实参，上面那张单参表接不住
+            // （它的闸门是 positional.size()==1）。真机 .temp/k224p/P298 的 vI..vN 与
+            // P300 的 V1..V7 第三列：变体载体上的 Round 也保子类型（2/3/4/6/17/2/1）。
+            // 作法与 §11.207 在 mathNullFamilyV 里那一支完全同形：从
+            // `vb6_Round(vb6_VariantToDouble(` 之后按括号配平取第一实参正文，
+            // 尾巴空 ⇒ 位数缺省 0，尾巴是 `, n)` ⇒ 照抄。
+            if (fn64 == "round" && call64.positional.size() <= 2) {
+                static const std::string preR64 = "vb6_Round(vb6_VariantToDouble(";
+                size_t sR64 = 0;
+                while (sR64 < cExpr.size() && (cExpr[sR64] == '(' || cExpr[sR64] == ' ')) sR64++;
+                if (cExpr.compare(sR64, preR64.size(), preR64) == 0) {
+                    const size_t pR64 = sR64 + preR64.size();
+                    int depthR64 = 1;
+                    size_t kR64 = pR64;
+                    for (; kR64 < cExpr.size(); ++kR64) {
+                        if (cExpr[kR64] == '(') depthR64++;
+                        else if (cExpr[kR64] == ')') { if (--depthR64 == 0) break; }
+                    }
+                    if (kR64 < cExpr.size()) {
+                        std::string innerR64 = cExpr.substr(pR64, kR64 - pR64);
+                        std::string tailR64 = cExpr.substr(kR64 + 1);
+                        if (!tailR64.empty() && tailR64.back() == ')') tailR64.pop_back();
+                        if (tailR64.empty()) tailR64 = ", 0";
+                        return "vb6_RoundV(" + innerR64 + tailR64 + ")";
+                    }
                 }
             }
         }
@@ -4685,9 +4922,49 @@ std::string CCodeGen::boxToVariant(Expr* expr, const std::string& cExpr) const {
     // tests/dict_native d121 的 int=3, 真值 2)。判据与口径见 isNarrowIntExpr 那段话。
     if (isNarrowIntExpr(expr))
         return "vb6_VariantInt((int16_t)(" + cExpr + "))";
+    // 账 §11.182 (第一百九十九刀): **裸数组名进装箱站** —— 谓词实参站。
+    // 九枚只读谓词 (VarType/TypeName/IsArray/…) 的实参以前落 default → _Generic 按 **C 指针**
+    // 猜: 未分配 (载体 NULL) 的动态数组因此答 8204 / "Variant()" (真机 P238: 8195/"Long()"、
+    // 8199/"Date()"、8200/"String()"、8209/"Byte()"、多维同一档); 模块级 Date 数组更糟 ——
+    // 下面 Date 那一臂对它发 vb6_VariantDate(md) = 把描述符指针塞进 double 形参 (cl C2440, 编不过)。
+    // 判据与 §B163 / §11.180 同一份名字表 (isArrayCarrierArgName) + 同一份声明元素档
+    // (arrayElemTypes_); 只多一条: 出口用**借用**那一枚 (§11.182 的 vb6_VariantArrayBorrowTyped)
+    // —— 谓词形参是按值 VARIANT、没人 Clear 那个临时量, 深拷副本会漏 (§11.106 同一理由)。
+    // ⚠ 与 §B163 的秩护栅不同: 借用不碰所有权, 多维也安全 (真机 P238B 的 N1..N5: ReDim 之前 /
+    //   Erase 之后的 `Long()` 多维同样 8195), 所以这里**不**按 arrayDimCounts_ 限秩。
+    // ⚠ 卫兵: 已包过的文本 (vb6_ 前缀) 一律不接 —— 本臂接的是**裸**实参文本, 再包一层就成了
+    //   (void*)(vb6_VARIANT)。
+    if (expr->kind == ASTNodeKind::IdentifierExpr) {
+        const std::string lower199 = Symbol::toLower(
+            static_cast<const IdentifierExpr&>(*expr).name);
+        if (cExpr.rfind("vb6_", 0) != 0 && isArrayCarrierArgName(lower199, cExpr)) {
+            Vb6Type e199 = Vb6Type::Variant;
+            auto it199 = arrayElemTypes_.find(lower199);
+            if (it199 != arrayElemTypes_.end()) e199 = it199->second;
+            if (e199 == Vb6Type::Variant) {
+                e199 = static_cast<Vb6Type>(
+                    static_cast<uint16_t>(inferExprType(*expr))
+                    & ~static_cast<uint16_t>(Vb6Type::Array));
+            }
+            return "vb6_VariantArrayBorrowTyped((void*)(" + cExpr + "), "
+                   + mapSaElemType(e199) + ")";
+        }
+    }
     switch (inferExprType(*expr)) {
-    case Vb6Type::Boolean:
-        // 形参是 int16_t: 显式收窄, 兼容 _Bool/int 两种 C 侧布尔表示.
+    case Vb6Type::Integer:
+        // §11.207 (第二百二十四刀): 与存储站 `case Integer` 同一行 —— 这里以前**没有**
+        // Integer 臂，于是 `Int(i)` / `Int(CBool(True))` 这类 C 侧返回 double 的调用落
+        // default ⇒ VT_R8（真机 II/RI/D1 全要求 2|Integer）。
+        // 整枚数组除外：`VarType(d)` 该答 vtArray|vt<元素>（k483 的 8194）。
+        if (isWholeArrayRef(expr) || isSafeArrayCarrier(cExpr)) break;
+        return "vb6_VariantInt((int16_t)(" + cExpr + "))";
+    case Vb6Type::Long:
+        // §11.207 (第二百二十四刀): 与存储站同一条 —— `vb6_Abs(l)` / `vb6_Int(l)` 这类
+        // C 侧返回 double 的调用，不 cast 就被 _Generic 猜成 VT_R8（真机 AL/IL/FL/RL = 3）。
+        // 窄档（Integer 值）已在上面被 isNarrowIntExpr 接走，不会走到这里。
+        if (isWholeArrayRef(expr) || isSafeArrayCarrier(cExpr)) break;
+        return "vb6_VariantLong((int32_t)(" + cExpr + "))";
+    case Vb6Type::Boolean:        // 形参是 int16_t: 显式收窄, 兼容 _Bool/int 两种 C 侧布尔表示.
         return "vb6_VariantBool((int16_t)(" + cExpr + "))";
     case Vb6Type::Byte:
         return "vb6_VariantByte((uint8_t)(" + cExpr + "))";

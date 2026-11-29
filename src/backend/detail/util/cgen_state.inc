@@ -54,6 +54,12 @@
     // 所有 _vs/_e/_ag/_fe_var 的**序号**整体后移, 十几枚发码形状针会一起红,
     // 而它们的形状一字未改。独立计数 = 新站点自己可数, 存量形状零移动。
     int refClaimSeq_ = 0;            // Set 取引用临时量 (_vrefN) 的序号
+    // 账 #305 §11.131 (第一百五十刀): 链写接收者临时量 (_rcvN) 的序号。
+    // 与 refClaimSeq_ 同一条理由独立计数: 不占 tempCounter_, 存量形状零移动。
+    int setRefRecvSeq_ = 0;          // 链写接收者临时量 (_rcvN) 的序号
+    // 账 #305 §11.132 (第一百五十一刀): 链读接收者临时量 (_rrvN) 的序号。
+    // 同一条理由独立计数: 不占 tempCounter_, 存量形状零移动。
+    int comRecvTempSeq_ = 0;         // 链读接收者临时量 (_rrvN) 的序号
 
     // 表达式求值结果 (累加器模式: 每个emitExpr调用设置lastExpr_)
     std::string lastExpr_;           // 最近一次表达式生成的C代码字符串
@@ -195,6 +201,13 @@
     // 与 knownDoubleVars_ **并存**登记 (仿 Fix 117c 的 Single 双登记口径),
     // 消费点一律先判 Date, 以免既有 double 路径失去变量。
     std::unordered_set<std::string> knownDateVars_;
+    // 账 #305 §11.158 (第一百七十五刀): `As Currency` 在 C 层也是 double, 与 Date 同族
+    // —— 只按 C 类型串登记时 inferExprType 永远回 Double, 赋值站就分不出
+    // `Dim c As Currency` 与 `Dim d As Double`。VB6 的 Currency 是**定点 4 位**
+    // (VT_CY = 值×10000), 而赋值站以前直接存原值: `c = 10.123456` 打 10.123456,
+    // 真 VB6 存 10.1235。这张表只给一个消费点用 (currencyAssignWrap), 与
+    // knownDoubleVars_ **并存**登记 (口径同 Fix 175 的 Date)。
+    std::unordered_set<std::string> knownCurrencyVars_;
 
     // ai/022 W1: `As Boolean` 在 C 层是 int16_t / VBABOOL, 与 Integer/Long 同一登记串
     // ⇒ 只按 C 类型登记会让 inferExprType 永远看不见 Boolean: `CStr(b)`、`"x=" & b`、
@@ -453,6 +466,16 @@
     // A-len=2 / A=[ab])。与 classBstrMembers_ / moduleUdtMembers_ 同一套办法:
     // 在 cgen_base_generate_state_scan.inc 里扫一遍留底, 每个过程入口再插回来。
     std::unordered_map<std::string, std::string> moduleFixedStringLen_;
+
+    // §11.232 (第二百五十刀): **定长串数组**的元素宽度 (小写数组名 → 长度表达式)。
+    // 与 knownFixedStringLen_ 分两张表: 那张答的是「这个名字是一枚定长串标量」, 所有按
+    // 标量名查的站 (LSet / Len / 赋值收口) 都会把它当标量用; 数组要答的是「元素宽 N」,
+    // 只有 `arr(i)` 这一形才该命中。
+    // 登记点: 局部/模块级数组声明。局部那份随过程入口 clear (与 knownFixedStringLen_
+    // 同一条纪律), 模块级那份与 moduleFixedStringLen_ 同一趟在状态扫描里留底、同一批
+    // 过程入口插回。
+    std::unordered_map<std::string, std::string> fixedStrArrayElemLen_;
+    std::unordered_map<std::string, std::string> moduleFixedStrArrayElemLen_;
 
     // M22: Declare A版API函数名集合 (小写) - 需要BSTR->ANSI转换的ByVal String参数
     // 判断: 函数名或Alias以'A'结尾 (如 GetWindowTextA, Alias "WritePrivateProfileStringA")
@@ -727,6 +750,21 @@
 
     // P14.1.2: Resume dispatch switch支持 (每个过程独立)
     bool hasResume_ = false;            // 当前过程使用了Resume/Resume Next
+    // 第一百九十三刀 (§11.176): 本过程含 `On Error Resume Next`。
+    //   与 hasResume_ 是两件事: 后者是「有 Resume/Resume Next **语句**」。
+    //   为什么要单独一枚: 这一刀给 Resume Next 帧装**真捕获点**（setjmp + dispatch），
+    //   好让被调方里的 raise 直接 unwound 回来，而不是就地返回、让被调方跑完
+    //   （真机 A5: `Call PEscape` 之后 `hits` 不动）。于是本过程也要发 resume 点、
+    //   局部变量与 dispatch switch —— 这三样的启用判据从此是「有 Resume 语句」**或**
+    //   「有 Resume Next」。
+    bool hasResumeNext_ = false;
+    // 第一百九十三刀: 本过程的错误帧是否**真的装好**（`jmp_buf vb6_local_err_jmp` + 局部
+    //   resume 点变量 + 尾部 dispatch switch 三样齐备）。只由 cgen_decl_func / cgen_decl_proc
+    //   两个入口置真 —— 其余入口（Property / 继承类方法 / 控件方法片段）不装帧，
+    //   `On Error Resume Next` 在它们里面必须退回旧行为（只置 resume_next 旗），
+    //   否则发出来的 `goto vb6_err_dispatch_switch` / `&vb6_local_err_jmp` 会悬空
+    //   （VBFlexGrid x86 实测: C2094 标签未定义 + C2065 标识符未声明）。
+    bool errFrameReady_ = false;
     // 账 #305 §11.119 (第一百三十九刀): 活载体名册。
     //   只有「本过程一句 `Resume` 都没有」时才启用 —— 那种 handler 无论如何回不到块内,
     //   错误落点就可以把已登记的载体逐枚放掉 (`Resume` 可能回块内的那些一律不动,
@@ -784,6 +822,14 @@
     // (-(pos+1))，见 vb6forms_menuproxy.c。
     std::unordered_map<std::string, int> knownMenuPopupPos_;
 
+    // 第一百九十二刀 (§11.175): 本模块**过程名 → 该过程自身是否含 On Error/Resume**。
+    //   赋值站的「right值逃逸」判据要用它: 一个自身没有 On Error 的过程里 raise 必然往外爬
+    //   (真机 D1/D5/D7/D8/D11/D13 都是「目标不动 + Err 留号」), 而自带处理器的那一类
+    //   (D2/D10) raise 在其内部就被接了, 调用方语句照常完成、目标该写 —— 这一层区别
+    //   **在运行期状态上看不出来** (`vb6_ErrSerial` 对两者一视同仁地自增), 只能静态判。
+    //   只在**本模块**建表: 跨模块调用查不到条目 ⇒ 不开闸 (宁可少改, 不造错码)。
+    std::unordered_map<std::string, bool> procHasErrHandler_;
+
     // P7.5: 窗体名 (小写)，用于识别 Form.Caption 等窗体自身属性
     std::string knownFormName_;
 
@@ -838,16 +884,38 @@
     // I2 `Call GTouch2(GFn(), o.Bad)` = gHit=0 gN=1（前面的照常求值）。
     // C 的实参求值顺序未定义，做不到「前一枚先求、后一枚不求」，故把首枚命中之前的实参
     // （含命中那枚）逐枚提升成临时量，每枚求值前比一次序号；调用本身包在同一个守卫里。
+    // 第一百九十一刀 (§11.174): 暴雷源放宽后**可能不止一枚**，这几行取的是**最后**一枚
+    // 可 raise 的实参 —— 只提到首枚时，第二枚仍以裸调用形式留在守卫内的实参表里，
+    // 而守卫那一次比较在它求值**之前**就做了，于是 raise 后调用照进（真机 A8 实测：
+    // hits=1001 且 Take2 跑了一次，应为 hits=1 且不进入）。
     // 空串 = 本语句无守卫。
     std::string stmtCallArgSerial_;
     bool stmtCallArgEmitted_ = false;
-    int stmtCallArgFirstLate_ = -1;
+    int stmtCallArgLastRaise_ = -1;
     // 第一百零五刀 (§11.83): 聚合体（Variant）实参位提升出来的临时量。
     // 聚合体不能像标量那样 `= 0` 起手，但 C 里 `vb6_VARIANT _ag = vb6_VariantEmpty();`
     // 是**可声明**的 —— 于是「落不到可声明档」这一条并不成立，代价只是所有权：
     // 必须用深拷贝 vb6_VariantCopy 拿自己那份，调用后 vb6_VariantClear 归还。
     // 空 = 本语句没提升过聚合实参。
     std::vector<std::string> stmtCallArgVarTemps_;
+    // 账 #305 §11.147 (第一百六十五刀) / §11.148 (第一百六十六刀): 语句位置「属性读当
+    // ByRef 实参」的读-改-写。真 VB6 不递属性本身 (属性没有地址)，而是「拷临时量 →
+    // 递地址 → 调用回来经 Let 写回」。★账只住这一处，两个发射器 (晚绑定 comByRefArgExpr /
+    // 早绑定复合字面量那一族) 都往这里登记，收尾只在 visit(CallStmt) 那一处。
+    // 不登记的情形: 属性读出现在**表达式上下文** (赋值右值 / 内建函数实参 / Debug.Print
+    // 实参) —— 那几处没有“调用之后”这个位置。在册。
+    struct ComPropWriteBack {
+        std::string decl;     // `<C型> _pbN = <get>(<base>);`
+        std::string setter;   // `<let>(<base>, _pbN);`
+        // 账 #305 §11.149 (第一百六十七刀): 临时量自己占的东西怎么退。
+        // 空 = 标量五档, 值语义, 没有可退的。非空只出现在 String 那一档:
+        // prop_get 交回的是**新分配**的 BSTR (BSTR_Assign 拷一份), 而 prop_let
+        // 也是拷一份进去 —— 两头都不接手所有权，所以这一枚得调用方退。
+        std::string release;  // `vb6_BSTR_Free(_pbN);`
+    };
+    std::vector<ComPropWriteBack> comPropWrites_;
+    // 只在 visit(CallStmt) 发「被调方那一棵表达式树」的窗口里为真 (上面那条的闸)。
+    bool comPropWriteWindow_ = false;
     // 第一百零五刀 (§11.83): IndexOrCallExpr 的嵌套深度。实参位提升只算**最外层**那一个
     // 调用（=1）—— 嵌套调用的实参是外层语句的一部分，不是它自己的实参位
     // （`ObjPtr(CurrControl)` 就是这样被误提升的）。
@@ -1447,6 +1515,11 @@
     // RTL 那一格运行期真值（`vb6_SetAppTitle(L"...")`），MsgBox 的默认题头与
     // `App.Title` 读取都只问那一格。单文件编译（无 .vbp）时为空 ⇒ 入口点一行不发。
     std::string projectTitle_;
+
+    // §11.217 (第二百三十四刀): .vbp 的 **Name=**（工程名）—— Err.Source 的运行期真值。
+    // 真机 .temp/k225p/P329 的 E7/E9 读数：13 / 11 之后 `Err.Source` 都是 "P329"（工程名），
+    // 不是 IDE 里那两个 "VBA.*" 占位符。与 App.Title 同一条闸：单文件编译为空 ⇒ 不发播种行。
+    std::string projectName_;
 
     // CoClass 身份 (tB, ai/022 B13b): stage 2.7 Pass E 求出的唯一出口 (coclassIds_)。
     // 只有 generateDllEntry 读它 —— 产品里的 CLSID / 默认接口 IID / 组名 ProgID 一律

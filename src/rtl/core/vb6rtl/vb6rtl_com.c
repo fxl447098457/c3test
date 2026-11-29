@@ -637,6 +637,7 @@ static VARTYPE vb6_ComSaVtBlittable(vb6_safearray_elemtype et) {
         case vb6_sa_long:
         case vb6_sa_single:
         case vb6_sa_double:
+        case vb6_sa_date:              /* 账 §11.181: DATE 也是 8 字节 POD, 出站答 VT_DATE */
             return (VARTYPE)vb6_SaVtFromElemType(et);
         default:
             return 0;   /* 0 = 这一档不出站 */
@@ -1007,7 +1008,7 @@ void vb6_ArraySlotWriteBack(VARIANT *client, void *slot) {
  * 体里改的也是槽，这里按 pointee 的类型写回对端变量。只认数值/布尔那几档：BSTR 要换分配器、
  * 对象要动引用计数、Variant 要整枚拷贝 —— 都不在本刀（槽留 Empty 那一形与改前同形）。 */
 void vb6_ByRefScalarWriteBack(VARIANT *client, void *slot) {
-    const vb6_VARIANT* s = (const vb6_VARIANT*)slot;
+    vb6_VARIANT* s = (vb6_VARIANT*)slot;
     if (!client || !s) return;
     if ((client->vt & VT_BYREF) == 0 || (client->vt & VT_ARRAY) != 0) return;
     switch (client->vt & VT_TYPEMASK) {
@@ -1017,6 +1018,27 @@ void vb6_ByRefScalarWriteBack(VARIANT *client, void *slot) {
         case VT_R4:   if (client->pfltVal)  *client->pfltVal  = s->fltVal;  break;
         case VT_BOOL: if (client->pboolVal) *client->pboolVal = s->boolVal; break;
         case VT_UI1:  if (client->pbVal)    *client->pbVal    = s->bVal;    break;
+        /* 账 #305 §11.146 (第一百六十四刀): Currency / Date 的出站回写。
+         * Date 住 dblVal (与 vtDate 的既有约定同: 序列号在 dblVal), 这里只搬那枚双精度;
+         * Currency 住 cyVal (int64 缩放到 1/10000)。 */
+        case VT_CY:   if (client->pcyVal)   client->pcyVal->int64 = s->cyVal;  break;
+        case VT_DATE: if (client->pdate)    *client->pdate    = s->dblVal;  break;
+        /* 账 #305 §11.143 (第一百六十一刀): ByRef String 的出站 —— 所有权转移，不是拷贝。
+         * 入槽那一臂已经把对端那枚串拷进槽（槽里那份是**我们的**），体里改的是槽；
+         * 这里把槽里那枚交给对端，同时把对端旧的那枚退掉，顺序不能反（先赋值再退旧，
+         * 对端 `*pbstrVal` 若与槽里那份是同一枚也不会被双重释放 —— 它们永远不同：
+         * 入槽是 SysAllocString，体里赋值又是另一枚）。交出去后把槽置空，
+         * 下面那一圈收尾就不会再去碰它（vb6_VariantSlotRelease 只认数组，本就不得退串）。 */
+        case VT_BSTR:
+            if (client->pbstrVal) {
+                BSTR* dst = client->pbstrVal;
+                BSTR old = *dst;
+                *dst = s->bstrVal;
+                s->bstrVal = NULL;
+                s->vt = vb6_vtEmpty;
+                if (old) SysFreeString(old);
+            }
+            break;
         default: break;
     }
 }
@@ -1124,6 +1146,20 @@ void vb6_VariantBorrowIntoSlot(const VARIANT *src, void *slot) {
             case VT_R4:   s->vt = vb6_vtSingle;  s->fltVal  = src->pfltVal  ? *src->pfltVal  : 0; return;
             case VT_BOOL: s->vt = vb6_vtBoolean; s->boolVal = src->pboolVal ? *src->pboolVal : 0; return;
             case VT_UI1:  s->vt = vb6_vtByte;    s->bVal    = src->pbVal    ? *src->pbVal    : 0; return;
+            /* 账 #305 §11.146 (第一百六十四刀): Currency / Date 两档 —— 本仓的 C 存储就是
+             * int64_t / double, 与 oleaut32 那两格同宽同偏移, 直搬值。 */
+            case VT_CY:   s->vt = vb6_vtCurrency;
+                          s->cyVal = src->pcyVal ? (int64_t)src->pcyVal->int64 : 0; return;
+            case VT_DATE: s->vt = vb6_vtDate;
+                          s->dblVal = src->pdate ? (double)*src->pdate : 0; return;
+            /* 账 #305 §11.143 (第一百六十一刀): ByRef String —— 数值那六档是把**值**搬进槽，
+             * 字符串不能照办：体里一句 `x = x & "-ok"` 先 SysFreeString 掉 `*x`，那就是
+             * 调用方那枚串。所以这里给槽**自己的一份副本**（槽的生命周期到出站回写为止，
+             * 回写时所有权直接交给对端），调用方那枚在此期间一个字节不动。 */
+            case VT_BSTR: s->vt = vb6_vtBSTR;
+                          s->bstrVal = (src->pbstrVal && *src->pbstrVal)
+                                           ? SysAllocString(*src->pbstrVal) : NULL;
+                          return;
             default:      return;
         }
     }
@@ -1166,14 +1202,40 @@ HRESULT vb6_ComChangeType(VARIANT *dest, const VARIANT *src, VARTYPE want) {
  * 对端那份资源一个字节都不动，产物住在调用方给的 scratch 里由调用方回收。
  * 同档那一发也刻意不调换算：槽里那一份是 §B144 的借用，本来就正确，多走一趟反而会把
  * 借来的指针换成我们自己的副本(就没人回收了)。 */
+/* 账 #305 §11.142 (第一百六十刀): 上一趟换算失败的原因。
+ * 服务端 Invoke 在换算失败那一瞬就读回去（就在同一个 STA 线程、同一个循环里），
+ * 所以一枚静态就够；不要把它当「跨调用状态」用。 */
+static HRESULT g_vb6_argNormErrHr = DISP_E_TYPEMISMATCH;
+void vb6_ComArgNormLastHrSet(HRESULT hr) { g_vb6_argNormErrHr = hr; }
+HRESULT vb6_ComArgNormLastHr(void) { return g_vb6_argNormErrHr; }
+
 HRESULT vb6_ComArgNormalize(const VARIANT *src, VARTYPE want, void *slot, VARIANT *scratch) {
     VariantInit(scratch);
     if (want == VB6_ARGVT_SKIP) return S_OK;   /* 这一格不问，也不许顺手清一下 */
     if (!src || src->vt == want) return S_OK;  /* 同档：借用就是答案 */
+    /* 账 #305 §11.143 (第一百六十一刀): 引用形的 pointee 已经等于声明档 ⇒ **不换算**，
+     * 但这只限 vb6_VariantBorrowIntoSlot 真搬过的那七档 (它把 pointee 的值/副本写进槽)。
+     * 其余形 (典型 BYREF|VT_VARIANT) 入槽那臂不接 (槽留 Empty)，必须走换算才算得出值 —— 
+     * 把那几档也跳过就是把「引用变体」读成空。 */
+    if (src->vt & VT_BYREF) {
+        const VARTYPE base = (VARTYPE)(src->vt & VT_TYPEMASK);
+        const VARTYPE wantBase = (VARTYPE)(want & VT_TYPEMASK);
+        const int unwrapped = (base == VT_I4 || base == VT_I2 || base == VT_R8 ||
+                               base == VT_R4 || base == VT_BOOL || base == VT_UI1 ||
+                               base == VT_BSTR || base == VT_CY || base == VT_DATE);
+        if (unwrapped && base == wantBase) return S_OK;
+    }
     /* 账 #305 §B224: 目的档是 BSTR 时口径归 VB 语言(布尔答 True/False)，见 vb6_ComChangeType。 */
-    if (FAILED(vb6_ComChangeType(scratch, src, want))) {
-        VariantInit(scratch);
-        return DISP_E_TYPEMISMATCH;
+    {
+        const HRESULT hrConv = vb6_ComChangeType(scratch, src, want);
+        if (FAILED(hrConv)) {
+            VariantInit(scratch);
+            /* 账 #305 §11.142 (第一百六十刀): 换不动的**原因**要带出去 —— 收窄越界是
+             * DISP_E_OVERFLOW(真 VB6 报 6)，其余仍是 TYPEMISMATCH(13)。以前一律折成 13，
+             * 于是 `o.I = 40000`(Integer 形参) 在客户端被报成「类型不匹配」。 */
+            vb6_ComArgNormLastHrSet(hrConv);
+            return hrConv;
+        }
     }
     vb6_VariantBorrowIntoSlot(scratch, slot);
     return S_OK;
@@ -1513,6 +1575,10 @@ static vb6_VARIANT vb6_VariantElemFromSlotData(void* data, int32_t off, vb6_safe
             result.vt = vb6_vtDouble;
             result.dblVal = ((double*)data)[off];
             break;
+        case vb6_sa_date:              /* 账 §11.181: 日期元素的标签是 VT_DATE, 载体仍是 double */
+            result.vt = vb6_vtDate;
+            result.dblVal = ((double*)data)[off];
+            break;
         case vb6_sa_single:
             result.vt = vb6_vtDouble; /* VB6 Single -> Double promotion */
             result.dblVal = (double)((float*)data)[off];
@@ -1537,8 +1603,12 @@ static vb6_VARIANT vb6_VariantElemFromSlotData(void* data, int32_t off, vb6_safe
             result.lVal = (int32_t)(intptr_t)((void**)data)[off];
             break;
         case vb6_sa_currency:
-            result.vt = vb6_vtLong;
-            result.lVal = (int32_t)((int64_t*)data)[off]; /* truncate to Long */
+            /* §11.178 (第一百九十五刀): 元素读回真 Currency 档。改前这里把
+               `值×10000` 的 int64 **截断成 Long** ⇒ `r(0)` 对 Currency() 数组答
+               12346（真机 1.2346, .temp/k195p/P227.bas 的 X4）。写侧本刀要盯回读，
+               所以这一格必须同刀补齐，否则夹具只能整格不钉。 */
+            result.vt = vb6_vtCurrency;
+            result.cyVal = ((int64_t*)data)[off];
             break;
         default:
             result.vt = vb6_vtEmpty;
@@ -1547,19 +1617,35 @@ static vb6_VARIANT vb6_VariantElemFromSlotData(void* data, int32_t off, vb6_safe
     return result;
 }
 
+/* 第一百九十四刀 (§11.177): 一维 Variant 下标的错误档。
+   改前三个出口对「槽不是数组」「数组没分配」「下标越界」一律**静默交回 Empty /
+   静默丢弃」，于是 `.temp/k194p/P223.bas` 的 A1–A5 / A7 / A8 / A12 / A13 八格全是
+   「不报错」，而真机逐格报 13 / 13 / 13 / 13 / 13 / 9 / 9 / 13 / 9：
+     非数组槽（Empty / Long / Null / String / Boolean 都算）→ 13
+     数组没分配（parray 为空）→ 9
+     下标越界（上、下同）→ 9
+   13 与 9 的分界是**槽本身是不是数组**，与下标无关；写侧（Set）同形。
+   地址侧（vb6_VariantArrayElemPtr）本刀不动 —— 那一档交 NULL 给发码侧，
+   语义另记（见 §11.177 第五节）。 */
+static void vb6_VariantArrayRaiseNotArray(void) { vb6_ErrRaiseNumber(13); }
+static void vb6_VariantArrayRaiseUnalloc(void)  { vb6_ErrRaiseNumber(9); }
+static void vb6_VariantArrayRaiseOOB(void)     { vb6_ErrRaiseNumber(9); }
+
 /* Variant数组索引: 从持有SafeArray的Variant中取/设元素 */
 vb6_VARIANT vb6_VariantArrayGet(vb6_VARIANT* v, int32_t index) {
     vb6_VARIANT result;
     memset(&result, 0, sizeof(result));
     result.vt = vb6_vtEmpty;
-    if (!v || !(v->vt & vb6_vtArray) || !v->parray) return result;
+    if (!v) return result;                       /* 只有 NULL 槽才留静默: 发码侧不会这么发 */
+    if (!(v->vt & vb6_vtArray)) { vb6_VariantArrayRaiseNotArray(); return result; }
     /* 富贵竹 FIX-011 惰性兜底 (账 #610 第341刀): 槽里挂的其实是**真 SAFEARRAY**
      * (vt 出参写了 oleaut32 自家布局) 而不是 C3 描述符 —— 走收尾函数
      * vb6_ComVariantOuts 的调用点早已归一化, 这里兜住没走那条路站点:
      * 不归一化就会把真 SAFEARRAY 当描述符读 (魔数位当字段 = 垃圾下界)。 */
     if (vb6_SlotHasRealSafeArray(v)) vb6_VariantNormalizeComSlot(v);
+    if (!v->parray) { vb6_VariantArrayRaiseUnalloc(); return result; }
     vb6_SafeArray1D* arr = v->parray;
-    if (index < arr->lBound || index > arr->uBound) return result;
+    if (index < arr->lBound || index > arr->uBound) { vb6_VariantArrayRaiseOOB(); return result; }
     return vb6_VariantElemFromSlotData(arr->data, index - arr->lBound, arr->elemType);
 }
 
@@ -1570,9 +1656,12 @@ vb6_VARIANT vb6_VariantArrayGetND(vb6_VARIANT* v, int32_t rank, ...) {
     vb6_VARIANT result;
     memset(&result, 0, sizeof(result));
     result.vt = vb6_vtEmpty;
-    if (!v || !(v->vt & vb6_vtArray) || !v->parray || rank < 1 || rank > 16) return result;
+    if (!v) return result;
+    if (!(v->vt & vb6_vtArray)) { vb6_VariantArrayRaiseNotArray(); return result; }
+    if (rank < 1 || rank > 16) { vb6_VariantArrayRaiseNotArray(); return result; }
     /* 富贵竹 FIX-011 惰性兜底: 与一维那条同口径 (真 SAFEARRAY 先归一化再读)。 */
     if (vb6_SlotHasRealSafeArray(v)) vb6_VariantNormalizeComSlot(v);
+    if (!v->parray) { vb6_VariantArrayRaiseUnalloc(); return result; }
     vb6_SafeArrayND* nd = (vb6_SafeArrayND*)v->parray;
     int32_t idx[16];
     va_list ap;
@@ -1596,7 +1685,10 @@ vb6_VARIANT vb6_VariantArrayGetND(vb6_VARIANT* v, int32_t rank, ...) {
    与 vb6_VariantArraySet(v, index, val) 同形, 发码侧那两处「Get 改 Set」的改写只换函数名、
    把装箱后的值追加在末尾, 不必再拼一次参数。 */
 void vb6_VariantArraySetND(vb6_VARIANT* v, int32_t rank, ...) {
-    if (!v || !(v->vt & vb6_vtArray) || !v->parray || rank < 1 || rank > 16) return;
+    if (!v) return;
+    if (!(v->vt & vb6_vtArray)) { vb6_VariantArrayRaiseNotArray(); return; }
+    if (!v->parray) { vb6_VariantArrayRaiseUnalloc(); return; }
+    if (rank < 1 || rank > 16) { vb6_VariantArrayRaiseNotArray(); return; }
     vb6_SafeArrayND* nd = (vb6_SafeArrayND*)v->parray;
     if (nd->elemType != vb6_sa_variant) return;   /* 与一维那条同口径: 只有 Variant 数组可写 */
     int32_t idx[16];
@@ -1618,9 +1710,11 @@ void vb6_VariantArraySetND(vb6_VARIANT* v, int32_t rank, ...) {
 }
 
 void vb6_VariantArraySet(vb6_VARIANT* v, int32_t index, vb6_VARIANT val) {
-    if (!v || !(v->vt & vb6_vtArray) || !v->parray) return;
+    if (!v) return;
+    if (!(v->vt & vb6_vtArray)) { vb6_VariantArrayRaiseNotArray(); return; }
+    if (!v->parray) { vb6_VariantArrayRaiseUnalloc(); return; }
     vb6_SafeArray1D* arr = v->parray;
-    if (index < arr->lBound || index > arr->uBound) return;
+    if (index < arr->lBound || index > arr->uBound) { vb6_VariantArrayRaiseOOB(); return; }
     int32_t off = index - arr->lBound;
     if (arr->elemType == vb6_sa_variant) {
         vb6_VARIANT* slot = &((vb6_VARIANT*)arr->data)[off];
@@ -1628,8 +1722,47 @@ void vb6_VariantArraySet(vb6_VARIANT* v, int32_t index, vb6_VARIANT val) {
            Clear + **浅拷贝** —— val 若是从别处借来的 Variant (ByRef 实参/数组元素),
            槽就与它共用同一只 BSTR, 宿主一 Clear 槽即悬垂。改走"接管"语义。 */
         vb6_VariantAssign(slot, val);
+        return;
     }
-    /* 对于非Variant数组, 赋值时需要按目标类型转换(简化: 仅Variant数组支持赋值) */
+    /* §11.178 (第一百九十五刀): **有类型**数组元素的写侧。改前这一支整段不存在 ——
+       `r(0) = 99` 对 Variant 里的 Long() 数组什么都没发生 (静默丢弃)。
+       真机读数 (.temp/k195p/P226.bas / P227.bas) 是「按元素档转换后写进去」:
+         Long()   ← 99 / "42" / 1.9(→2)        err 0    源数组不受影响 (槽里是副本)
+         String() ← 77(→"77") / "new"          err 0    ← Null 是 94
+         Boolean()← 2(→True)                    err 0
+         Double() ← 3                           err 0
+         Currency()← 1.23456 (→1.2346)          err 0
+         Byte()   ← 300  ⇒ err 6, 元素不变；Integer() ← 40000 ⇒ err 6
+         Long()   ← Null ⇒ 94 / ← "abc" ⇒ 13，两种都不写目标
+       转换与溢出判定全部复用 CLng/CInt/CByte/CBool/CDbl/CSng/CCur 那一族 (`*V` 内联):
+       Null→94、Empty→0、四舍五入、越界 6 都是它们已有的口径，本刀不写第二遍。
+       转换先于存储 ⇒ 报错时目标元素自然不动（与真机 X1/X3/X5/X7/X8 同形）。 */
+    switch (arr->elemType) {
+        case vb6_sa_long:   ((int32_t*)arr->data)[off] = vb6_CLngV(val); break;
+        case vb6_sa_int:    ((int16_t*)arr->data)[off] = vb6_CIntV(val); break;
+        case vb6_sa_byte:   ((uint8_t*)arr->data)[off] = vb6_CByteV(val); break;
+        case vb6_sa_bool:   ((int16_t*)arr->data)[off] = vb6_CBoolV(val); break;
+        case vb6_sa_double: ((double*)arr->data)[off] = vb6_CDblV(val); break;
+        /* 账 §11.181: 写日期元素走 CDate 那一档 —— 文本按日期解析 (真机 S2: "2021-03-04" → 44259) */
+        case vb6_sa_date:   ((double*)arr->data)[off] = vb6_CDate(val); break;
+        case vb6_sa_single: ((float*)arr->data)[off] = (float)vb6_CSngV(val); break;
+        case vb6_sa_currency:
+            ((int64_t*)arr->data)[off] = vb6_CurrencyScale(vb6_CCurV(val));
+            break;
+        case vb6_sa_bstr: {
+            /* Null ⇒ 94（真机 X7：元素保持原值、不写空串）—— 走严格站 vb6_CStrStrict，
+               不用宽松的 vb6_CStr（后者是 `&` / Debug.Print 那一路的口径）。 */
+            BSTR nb = vb6_CStrStrict(val);
+            BSTR* p = &((BSTR*)arr->data)[off];
+            BSTR old = *p;
+            *p = nb;
+            if (old) SysFreeString(old);
+            break;
+        }
+        default:
+            /* ptr / udt 两档不在本刀量过的范围内，保持原样不动（见 §11.178 第五节）。 */
+            break;
+    }
 }
 
 // ============================================================
@@ -2397,9 +2530,12 @@ int32_t vb6_IfaceSupports(void* ifacePtr, const void* iid) {
  *   test_redim_elem 三个用例 x64+x86 六枚全红, 且 b175 段错误 (139) —— 崩在
  *   `GetAllSettings` 之后读 `v(0, 1)` (二维访问走 vb6_VariantArrayGetND)。
  *
- * 修法 (上游同口径): 命中判据 = cDims == 1 且 fFeatures != 0xA1D1。
+ * 修法 (上游同口径): 命中判据 = cDims == 1 且 fFeatures 不是我们的两枚标记。
  *   · 真 SAFEARRAY 一维: cDims=1, fFeatures 是 FADF 位集 ⇒ 命中 ⇒ 归一化。
- *   · C3 1D 描述符: cDims=1, fFeatures=0xA1D1 ⇒ 不命中 ⇒ 原样。
+ *   · C3 1D 描述符: cDims=1, fFeatures=0xA1D1 (借用) / 0xA1D2 (私有副本) ⇒ 不命中 ⇒ 原样。
+ *     (第一百九十六刀加了第二枚标记, 所以下面两问都得到 —— 只跟 0xA1D1 比, 数组装进 Variant
+ *      的私有副本会被当成外来 SAFEARRAY 去归一化, 副本当场被换掉。仍**不许**写成
+ *      `!vb6_SaIs1D(parray)`: 那把 ND 描述符也判成真 SAFEARRAY ⇒ 堆损坏, 见 R6。)
  *   · C3 ND 描述符: cDims = dimCount (2..16) != 1 ⇒ 不命中 ⇒ 原样。
  *   · 真 SAFEARRAY 多维: cDims >= 2 ⇒ 不命中 ⇒ 原样 (ND 档本轮不覆盖)。
  */
@@ -2410,7 +2546,8 @@ int vb6_SlotHasRealSafeArray(void* pVar) {
     if (!(pv->vt & VT_ARRAY) || !pv->parray) return 0;
     a = (const vb6_SafeArray1D*)pv->parray;
     if (a->cDims != 1) return 0;                       /* ND 描述符 / 多维真数组 */
-    return a->fFeatures != (uint16_t)VB6_SA1D_FFEATURES;
+    return a->fFeatures != (uint16_t)VB6_SA1D_FFEATURES
+        && a->fFeatures != (uint16_t)VB6_SA1D_FFEATURES_OWNED;
 }
 
 /* 就地把槽里的真 SAFEARRAY 换成 C3 描述符 (非数组档与 Windows VARIANT 同布局, 原样)。

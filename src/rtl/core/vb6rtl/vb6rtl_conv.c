@@ -134,27 +134,87 @@ vb6_VARIANT vb6_AbsV(vb6_VARIANT v) {
 //   1. check_conv_strict_parse 的 R2 把 head 里 vb6_VariantToDouble(v) /
 //      vb6_VariantConvNum 的出现数钉成常数，写进头会多出站点；
 //   2. check_builtin_slot_returns 与 owned-temp 表都从 RTL 头派生，原型在头里就够了。
+// §11.207 (第二百二十四刀): Abs/Int/Fix/Round 在 **Variant 载体**上也要保子类型。
+// 真机 .temp/k224p/P298 / P300（四函数 × 十档，全部同一答案）：
+//   CByte→17  CInt→2  CLng→3  CSng→4  CDbl→5  CCur→6  CDate→7
+//   CBool(True)→2|Integer（Int(CBool(True)) = -1）  "2.9"→5  Empty→2|Integer 0  Null→1
+// 以前 IntV/FixV 只开了 Currency 一格、其余全部堆成 VT_R8（实测 iL/iB/iS 全是 5）。
+// 本函数不重算值：调用方先按载体算出 double，这里只负责「装回哪一档」——
+// 三枚（Int/Fix/Round）同问这一处，免得下次只改一处。
+vb6_VARIANT vb6_VariantNumSameKind(vb6_VARIANT v, double d) {
+    switch (v.vt) {
+    case vb6_vtByte:     return vb6_VariantByte((uint8_t)d);
+    case vb6_vtInteger:  return vb6_VariantInt((int16_t)d);
+    case vb6_vtLong:     return vb6_VariantLong((int32_t)d);
+    case vb6_vtSingle:   return vb6_VariantSingle((float)d);
+    case vb6_vtDouble:   return vb6_VariantDouble(d);
+    case vb6_vtCurrency: return vb6_VariantCur(d);
+    case vb6_vtDate:     return vb6_VariantDate(d);
+    case vb6_vtBoolean:  return vb6_VariantInt((int16_t)d);   /* VB6: Boolean 载体答 Integer */
+    /* 数值文本按 Double（真机 V3: "2.9" → 5|Double）；非数值文本由 ConvNum 自己抛 13。
+       其余档同一条权威换算。 */
+    case vb6_vtBSTR:
+    default:             return vb6_VariantDouble(d);
+    }
+}
 vb6_VARIANT vb6_IntV(vb6_VARIANT v) {
     if (v.vt == vb6_vtNull) return vb6_VariantNull();
-    return vb6_VariantDouble(vb6_Int(vb6_VariantConvNum(v)));
+    if (v.vt == vb6_vtEmpty) return vb6_VariantInt(0);   /* 真机 vE: 2|Integer 0 */
+    return vb6_VariantNumSameKind(v, vb6_Int(vb6_VariantConvNum(v)));
 }
 vb6_VARIANT vb6_FixV(vb6_VARIANT v) {
     if (v.vt == vb6_vtNull) return vb6_VariantNull();
-    return vb6_VariantDouble(vb6_Fix(vb6_VariantConvNum(v)));
+    if (v.vt == vb6_vtEmpty) return vb6_VariantInt(0);
+    return vb6_VariantNumSameKind(v, vb6_Fix(vb6_VariantConvNum(v)));
 }
+// §11.207: Round 的变体位 —— 值仍走 §11.206 的 vb6_Round（半到偶 + 位域），
+// 这里只负责保载体档（真机 vI..vN 七格）。
+vb6_VARIANT vb6_RoundV(vb6_VARIANT v, int32_t decimals) {
+    if (v.vt == vb6_vtNull) return vb6_VariantNull();
+    if (v.vt == vb6_vtEmpty) return vb6_VariantInt(0);
+    return vb6_VariantNumSameKind(v, vb6_Round(vb6_VariantConvNum(v), decimals));
+}
+// §11.210: 变体位也跟着 VT 选宽度（真机 P308 的 V1..V7）。宽度表只在 vb6_HexMaskOf
+// 一处，静态档那一侧由发码选不同的名字（vb6_HexInt / vb6_HexByte，背后还是同一张表）。
 vb6_VARIANT vb6_HexV(vb6_VARIANT v) {
     if (v.vt == vb6_vtNull) return vb6_VariantNull();
-    return vb6_VariantString(vb6_Hex(vb6_VariantToLong(v)));
+    return vb6_VariantString(vb6_HexSlot(v));
 }
 vb6_VARIANT vb6_OctV(vb6_VARIANT v) {
     if (v.vt == vb6_vtNull) return vb6_VariantNull();
-    return vb6_VariantString(vb6_Oct(vb6_VariantToLong(v)));
+    return vb6_VariantString(vb6_OctSlot(v));
 }
 int32_t vb6_Sgn(double x) { return (x > 0) ? 1 : (x < 0) ? -1 : 0; }
 double vb6_Sqr(double x) { return sqrt(x); }
+// §11.206 (第二百二十三刀): VB6 `Round` 的口径 = **半到偶**（银行家四入）+ 位域 [0,22]。
+// 真机 .temp/k223p/P290..P294（53 格）：
+//   Round(0.5)=0  Round(2.5)=2  Round(4.5)=4  Round(-0.5)=0  Round(-2.5)=-2  Round(-4.5)=-4
+//   Round(0.125,2)=0.12  Round(0.375,2)=0.38  Round(1.2345,3)=1.234
+//   Round(2.675,2)=2.68  ← 2.675*100 在 double 里落回 267.5（差 1.8e-14 < 半步 2.8e-14）
+//   Round(1.005,2)=1     ← 1.005*100 = 100.49999999999999，不足半步
+//   Round(0.05,1)=0      ← 0.05*10 恰好落回 0.5
+//   Round(2.5,-1) / Round(1.5,23) / Round(1.5,25) ⇒ 错误 5；Round(1.5,22) 正常
+// 所以口径就是「先乘再半到偶」，**不能**换成十进制串取整 —— 那样 1.005 会变 1.01、
+// 2.675 又碰巧对，两个真读数会互相打架；而双精度乘法的舍入恰好把两者都解释通了。
+//
+// 「半到偶」这一家**只许有一个主人**：浮点→窄整型的 vb6_FltToLng 早就是同一条规则
+// （账 #248 / Fix 431），本刀把它的身子提到这里，Round 也问它 —— 两份手写就是两个答案。
+// 不用 `rint`：它随 FP 环境可改，MSVC 各架构实现也不一。这里手算 floor + 小数部分，
+// 平局那一格看 floor 的奇偶。
+double vb6_RoundHalfEven(double x) {
+    double f = floor(x);
+    double d = x - f;                 /* 0 <= d < 1 */
+    if (d > 0.5) return f + 1.0;
+    if (d < 0.5) return f;
+    return (((int64_t)f & 1) == 0) ? f : f + 1.0;   /* 平局：留偶数那一边 */
+}
 double vb6_Round(double x, int32_t decimals) {
+    // 位域：VB6 的 numdecimalplaces 只收 0..22，其余（含负数）一律 5。
+    if (decimals < 0 || decimals > 22) { vb6_ErrRaiseNumber(5); return x; }
     double factor = pow(10.0, (double)decimals);
-    return round(x * factor) / factor;
+    double scaled = x * factor;
+    if (scaled != scaled) return x;              /* NaN 不该出现，防一手 */
+    return vb6_RoundHalfEven(scaled) / factor;
 }
 
 // Fix 117: VB6 默认「数值 → 字符串」(CStr(x) / Format(x, "") 无格式串) 语义。
@@ -371,11 +431,8 @@ int32_t vb6_ChkLong(int64_t v) {
    的树线列因此整列偏移 2px、首行文字上移 1px，文字行带被并成少一行。
    负号这边同一条规则：`CLng(-2.5) = -2`、`CLng(-3.5) = -4`（floor 后看奇偶）。 */
 int64_t vb6_FltToLng(double x) {
-    double f = floor(x);
-    double d = x - f;                 // 0 <= d < 1
-    if (d > 0.5) return (int64_t)(f + 1);
-    if (d < 0.5) return (int64_t)f;
-    return (((int64_t)f & 1) == 0) ? (int64_t)f : (int64_t)(f + 1);
+    // §11.206 (第二百二十三刀): 身子提到 vb6_RoundHalfEven —— 与 Round 同一份答案。
+    return (int64_t)vb6_RoundHalfEven(x);
 }
 
 #ifdef vb6_CInt
@@ -402,7 +459,15 @@ int32_t vb6_CLngBSTR(BSTR s) { return (int32_t)round(vb6_NumVal(s)); }
 // Fix 158q: CDbl/CInt/CCur 的 BSTR 实参 (UDT 单元格 .Text 等) —— 同 CLngBSTR.
 double  vb6_CDblBSTR(BSTR s) { return vb6_NumVal(s); }
 int16_t vb6_CIntBSTR(BSTR s) { return (int16_t)round(vb6_NumVal(s)); }
-double  vb6_CCurBSTR(BSTR s) { double d = vb6_NumVal(s); return round(d * 10000.0) / 10000.0; }
+// §11.159 (第一百七十六刀): 折数只问 vb6_CCur 一位主人 —— 改前这里自己又写了一遍
+// `round(d*10000)/10000`, 于是 CCur("3.00005") 与 `c = 3.00005` 两条路在 A5 那格里
+// 各给一个答案 (前者 3.0001 / 后者 3.0000)。
+// 写成两句而不是嵌套一句: KEEPS 表（check_owned_temp_keeps.ps1）从**外层调用**取
+// 形参去向, 嵌套写法会让它停在 vb6_CCur 的 double 形参上（handoff-to-plain），
+// 看不见里层那一次直读。拆开后证据仍是 handoff-reads:vb6_NumVal —— 与改前逐字相同，
+// 语义不变。另: check_conv_strict_parse 的 R3 会数本文件里 NumVal 的调用点
+// （十枚入口），注释里也别写出带括号的调用形。
+double  vb6_CCurBSTR(BSTR s) { double d = vb6_NumVal(s); return vb6_CCur(d); }
 
 // ai/032: 无符号/窄整型转换函数 (CSByte/CUInt/CULng/CULngLng)。
 // 口径与上面 CInt/CLng/CByte 一致:
@@ -473,6 +538,10 @@ intptr_t vb6_CLngPtr(double x) {
 intptr_t vb6_CLngPtrBSTR(BSTR s) { return vb6_CLngPtr(vb6_NumVal(s)); }
 
 BSTR vb6_CStr(vb6_VARIANT x) {
+    // §11.224 (第二百四十二刀): 变体槽里的 vbNullString 要**原样交回 NULL** ——
+    // 真机 .temp/k232p/P348 的 N9: `v = vbNullString: StrPtr(CStr(v))` = 0，
+    // 而 N10 `v = ""` 是非 0。改前一律过 Format，NULL 被洗成空串，赋值再传到变量上就失真了。
+    if (x.vt == vb6_vtBSTR && !x.bstrVal) return NULL;
     return vb6_Format(x, NULL, 1, 1);
 }
 
@@ -493,6 +562,29 @@ BSTR vb6_CStrStrict(vb6_VARIANT x) {
         return vb6_BSTR_Empty();  /* 不可达 */
     }
     return vb6_CStr(x);
+}
+
+// §11.225 (第二百四十三刀): `&` 的操作数折算 —— VB6 的 `&` 是**唯一**允许 Null 走过去的
+// 串运算：Null 当空串用（不是 "Null" 文本，也不是 94）。真机 .temp/k233p/P350/P352/P353：
+//   v = Null:  "x" & v  ⇒ "x" (err=0)          v = Null:  "[" & v & "]" ⇒ "[]"
+//   v = Empty: "x" & v  ⇒ "x"                  v = Null:  Len(v & "") ⇒ 0
+// 交回 NULL（而不是空 BSTR）是本仓的口径：`vb6_BSTR_Concat` 把 NULL 当长度 0，
+// 而 §11.224 之后 NULL 与 "" 在 `StrPtr` 面上是两件事，串接站自己会造新串。
+BSTR vb6_AmpStr(vb6_VARIANT v) {
+    if (v.vt == (vb6_vartype)vb6_vtNull) return NULL;
+    if (v.vt == (vb6_vartype)vb6_vtEmpty) return vb6_BSTR_FromStr(L"");
+    return vb6_CStr(v);
+}
+
+// §11.225: **两侧**都能是 Null 时，结果可以是 Null。真机读数（.temp/k233p）：
+//   v = Null: w = Null:  x = v & w  ⇒ 94 "Invalid use of Null"（String 目标）
+//   v = Null: w = Null:  y = v & w  ⇒ IsNull(y) = True（Variant 目标，err=0）
+// 即：Null 传播只在**两边都 Null** 时发生，一侧 Null 一律当空串。运算符本身不报错，
+// 94 由下游（String 目标）自己报 —— 所以这里交回 Variant，不在这里 raise。
+vb6_VARIANT vb6_AmpVar(vb6_VARIANT a, vb6_VARIANT b) {
+    if (a.vt == (vb6_vartype)vb6_vtNull && b.vt == (vb6_vartype)vb6_vtNull)
+        return vb6_VariantNull();
+    return vb6_VariantString(vb6_BSTR_ConcatFree(vb6_AmpStr(a), vb6_AmpStr(b)));
 }
 
 // C30-11 第七十五刀 (§B223): 「String 右值 → Double 目标」赋值站。
@@ -701,6 +793,13 @@ int32_t vb6_IsNumeric(vb6_VARIANT v) {
         case (vb6_vartype)VT_UI8:
         /* 账 #305 (§B141): Decimal 也是数值子类型 —— VB6 的 IsNumeric(CDec(...)) 恒真。
          * 与上面那档同一条口径（这一族问的是「这枚 Variant 里是不是数」）。 */
+        /* 账 #305 §11.172 (第一百八十九刀): Empty 也是「数」—— 真机 P215 E1 `IsNumeric(Empty)`
+         * 与 V1（`v = Empty` 后 `IsNumeric(v)`）都是 **True**；本仓以前落到 default 答 False。
+         * 依据是 Empty 的缺省值就是 0（数值语境里与 0 同用），与 Null 不同：
+         * E3 `IsNumeric(Null)` 真机 False。左边几行各自都写着同一条口径
+         * （“问的是里面是不是数”），少这一行就是同一个问题两种答案。 */
+        case vb6_vtEmpty:
+            return -1;
         case vb6_vtDecimal:
             return -1;  // VB6 True
         /* 账 #418 (§B192): 文本档以前根本不在这一族里 —— IsNumeric 只看 vt 标签，
@@ -1186,15 +1285,143 @@ double vb6_CDate(vb6_VARIANT v) {
     return vb6_VariantToDouble(v);
 }
 
-BSTR vb6_Hex(int32_t n) {
+// §11.210 (第二百二十七刀): Hex/Oct 的**答案宽度跟着载体档走**。
+// 真机 .temp/k225p/P308 全表：
+//   Byte  255  → Hex "FF"   Oct "377"
+//   Integer -1 → Hex "FFFF"  Oct "177777"
+//   Boolean True(= Integer -1) → "FFFF" / "177777"
+//   Long   -1  → "FFFFFFFF" / "37777777777"
+// 正值不补零（Hex(CByte(16))="10" 与 Hex(CLng(16))="10" 同形），所以宽度只体现在
+// **负值的二补码被截到几位** —— 即一个掩码，而不是补零位数。
+// 三枚名字各自硬编码一个宽度（没有第二张表）：
+//   vb6_Hex / vb6_Oct        = Long 宽（也是浮点/日期/字符串载体收窄后那一档）
+//   vb6_HexInt / vb6_OctInt  = Integer/Boolean 宽（16 位）
+//   vb6_HexByte / vb6_OctByte= Byte 宽（8 位）
+static uint32_t vb6_HexMaskOf(int32_t vartype) {
+    switch (vartype) {
+        case vb6_vtByte:     return 0x000000FFu;   /* VT_UI1: 2 位 */
+        case vb6_vtInteger:  return 0x0000FFFFu;   /* VT_I2: 4 位 */
+        case vb6_vtBoolean:  return 0x0000FFFFu;   /* VT_BOOL: 4 位（真机 Hex(True)="FFFF"） */
+        default:             return 0xFFFFFFFFu;   /* Long / 浮点 / 日期 / 字符串载体 */
+    }
+}
+BSTR vb6_HexW(int32_t n, int32_t vartype) {
     wchar_t buf[16];
-    swprintf(buf, 16, L"%X", n);
+    swprintf(buf, 16, L"%X", (unsigned)((uint32_t)n & vb6_HexMaskOf(vartype)));
+    return vb6_BSTR_FromStr(buf);
+}
+BSTR vb6_OctW(int32_t n, int32_t vartype) {
+    wchar_t buf[16];
+    swprintf(buf, 16, L"%o", (unsigned)((uint32_t)n & vb6_HexMaskOf(vartype)));
     return vb6_BSTR_FromStr(buf);
 }
 
-BSTR vb6_Oct(int32_t n) {
-    wchar_t buf[16];
-    swprintf(buf, 16, L"%o", n);
+BSTR vb6_Hex(int32_t n) { return vb6_HexW(n, vb6_vtLong); }
+BSTR vb6_HexInt(int32_t n) { return vb6_HexW(n, vb6_vtInteger); }
+BSTR vb6_HexByte(int32_t n) { return vb6_HexW(n, vb6_vtByte); }
+
+// §11.220 (第二百三十七刀): 阶梯的第四阶 —— 64 位载体。VB6 本身没有 LongLong
+// （Hex/Oct 在 VB6 里永远收窄到 Long：真机 .temp/k228p/p332.txt 的 C2 `Hex(CCur(-1))`
+// = "FFFFFFFF"，而 C5 `Hex(CCur(922337203685477.5807))` 直接 Error 6 —— 8 位封顶），
+// 所以这一阶的读数只能由 twinBASIC 台出（用户 2026-11-28 指定的判据源）：
+//   L1 `Hex(CLngLng(-1))` = "FFFFFFFFFFFFFFFF" (16) / Oct = "1777777777777777777777" (22)
+//   L3 16 → "10" / L4 2^31 → "80000000" / L5 2^32 → "100000000"（正值不补零）
+//   L6 -2^32 → "FFFFFFFF00000000"（负值掩到 64 位）
+//   L11/L12 变体槽装着 VT_I8 时同值；L9/L10 Long/Integer 两阶不变
+// 与前三阶同一条递推：位数 = 载体的存储宽度。两份各自 24 字符缓冲：
+// 十六进制满档 16 位，八进制满档 22 位（-1）。
+BSTR vb6_HexLng64(int64_t n) {
+    wchar_t buf[24];
+    swprintf(buf, 24, L"%llX", (unsigned long long)n);
     return vb6_BSTR_FromStr(buf);
+}
+BSTR vb6_OctLng64(int64_t n) {
+    wchar_t buf[24];
+    swprintf(buf, 24, L"%llo", (unsigned long long)n);
+    return vb6_BSTR_FromStr(buf);
+}
+
+// §11.221 (第二百三十八刀): 指针宽那一阶 —— 宽度就是 intptr_t 的宽度，所以这里不新开格式、
+// 也不另写一张宽度表：直接把前两阶按指针宽接起来（十六进制 16/8 位、八进制 22/11 位）。
+// twinBASIC 两边读数 (.temp/k229p/tbptr, 0.15.1047):
+//   win64 P1 `Hex(LongPtr(-1))` = "FFFFFFFFFFFFFFFF" / win32 同句 = "FFFFFFFF"；
+//   正值两架构同形（P2 16 → "10"、P3 305419896 → "12345678"），所以夹具得按架构分两套针。
+// 用 sizeof 而不是 #ifdef：两条分支都能编过，分支判断在编译期就常量化，
+// 而且“宽度 = 载体宽度”这条判据留在 RTL 一处，发码侧不必要知道目标架构。
+BSTR vb6_HexLngPtr(intptr_t n) {
+    if (sizeof(intptr_t) == 8) return vb6_HexLng64((int64_t)n);
+    return vb6_HexW((int32_t)n, vb6_vtLong);
+}
+BSTR vb6_OctLngPtr(intptr_t n) {
+    if (sizeof(intptr_t) == 8) return vb6_OctLng64((int64_t)n);
+    return vb6_OctW((int32_t)n, vb6_vtLong);
+}
+
+// §11.212 (第二百二十九刀): 整枚数组进 Hex/Oct 的实参位 —— 真机报 13 (Type mismatch),
+// 且目标不动。读数 .temp/k225p/P320/P321 (VB6Mini 真机):
+//   A1 `s = "keep": s = Hex(a)`  ⇒ [keep]/13（a() As Long, 已 ReDim）
+//   A2 `Oct(a)` / A3 `Hex(a())` / A4 `Hex(b)`（String 元素）/ A5 `Hex(c)`（未 ReDim）全 13
+//   A6 `Hex(a(1))` 仍是 FFFFFFFB（元素不是整枚数组，不许误伤）
+// 判据（是不是整枚数组）由发码站问 isWholeArrayRef；这里只管 raise 并交出一个可用的 0 ——
+// 表达式位不能调 void 的 vb6_ErrRaise，而错误号口径只能有一位主人，所以不把 raise 拼进 cgen。
+double vb6_ArrayArgMismatch(void) {
+    vb6_ErrRaise(13, vb6_BSTR_FromStr(L"VBA.Information"),
+                 vb6_BSTR_FromStr(L"Type mismatch"));
+    return 0.0;
+}
+
+/* 整只变体槽：宽度按 vt，只读一次槽（不重求值） */
+BSTR vb6_HexSlot(vb6_VARIANT v) {
+    /* 真机 .temp/k225p/P310 Z1: 字符串上下文里 `"[" & Hex(Null) & "]"` 落成 `[]` ——
+       Null 在串拼接那一站就是空串。变体上下文不经过这里（装箱站会把这一形换成
+       vb6_HexV，那一枚把 Null 保成 Null，真机 Z2: IsNull(Hex(Null)) = True）。 */
+    const int32_t vt = (int32_t)v.vt;
+    if (vt == vb6_vtNull) return vb6_BSTR_FromStr(L"");
+    /* §11.212: 槽里装着数组也是 13（真机 P321 A8 `v = a: s = Hex(v)` = [keep]/13）。
+       vt 是位掩码（vtArray|vtLong），所以按位问；这一条必须在宽度表之前 ——
+       vb6_HexMaskOf 对数组位只会给 0xFFFFFFFF，把载体指针打成 7F242650。 */
+    if (vt & vb6_vtArray) {
+        vb6_ErrRaise(13, vb6_BSTR_FromStr(L"VBA.Information"),
+                     vb6_BSTR_FromStr(L"Type mismatch"));
+        return vb6_BSTR_FromStr(L"");
+    }
+    /* §11.216 (第二百三十三刀): 文字档不许宽松折数。真机 .temp/k225p/P328:
+       H1 `v = "x": w = Hex(v)` ⇒ [keep]/13、H3 `v = ""` ⇒ [keep]/13（空串也不是 0）；
+       而 H2 `v = "12"` ⇒ [C]、O2 `v = "9"` ⇒ [11] 仍然是"文本能折数就折"。
+       改前这里走 vb6_VariantToLong（文本档宽松 ⇒ 0）⇒ [0]/0：号不报、值也错。
+       口径与字面量那一站（`Hex("x")` = [keep]/13，既有的 vb6_DblStrict + CLng）
+       对齐 —— 严格折数只有一位主人，这里不另写解析。 */
+    if (vt == vb6_vtBSTR) {
+        return vb6_HexW(vb6_CLng(vb6_DblStrict(v)), vt);
+    }
+    /* §11.220 (第二百三十七刀): 64 位载体档 —— 槽里是 VT_I8 / VT_UI8 时宽度是 16 位（八进制 22）。
+       twinBASIC 读数 L11 `v = CLngLng(-1)` → "FFFFFFFFFFFFFFFF" / L12 2^32 → "100000000"。
+       这两条必须落在宽子那一行**之前**：vb6_VariantToLong 对 VT_I8 是 C 截断（§Task #44），
+       交到 vb6_HexW 就只剩低 32 位（本刀探针 L11 改前 = "FFFFFFFF"、L12 = "0"）。
+       UI8 那档同一枚出口：按位交回，正值高位看得见。 */
+    if (vt == VT_I8) return vb6_HexLng64(v.llVal);
+    if (vt == (int32_t)VT_UI8) return vb6_HexLng64((int64_t)v.ullVal);
+    return vb6_HexW(vb6_VariantToLong(v), vt);
+}
+BSTR vb6_Oct(int32_t n) { return vb6_OctW(n, vb6_vtLong); }
+BSTR vb6_OctInt(int32_t n) { return vb6_OctW(n, vb6_vtInteger); }
+BSTR vb6_OctByte(int32_t n) { return vb6_OctW(n, vb6_vtByte); }
+BSTR vb6_OctSlot(vb6_VARIANT v) {
+    const int32_t vt = (int32_t)v.vt;
+    if (vt == vb6_vtNull) return vb6_BSTR_FromStr(L"");
+    if (vt & vb6_vtArray) {   /* §11.212: 与 HexSlot 同一口径（真机 P321 A9 = [keep]/13） */
+        vb6_ErrRaise(13, vb6_BSTR_FromStr(L"VBA.Information"),
+                     vb6_BSTR_FromStr(L"Type mismatch"));
+        return vb6_BSTR_FromStr(L"");
+    }
+    /* §11.216: 与 HexSlot 同一枚判据（真机 P328 O1 `v = "x"` ⇒ [keep]/13、
+       O2 `v = "9"` ⇒ [11]）—— 两个出口只差最后那一步的底数，折数那一段不许分家。 */
+    if (vt == vb6_vtBSTR) {
+        return vb6_OctW(vb6_CLng(vb6_DblStrict(v)), vt);
+    }
+    /* §11.220: 与 HexSlot 同一枚判据（64 位载体档）。两个出口只差最后那一步的底数。 */
+    if (vt == VT_I8) return vb6_OctLng64(v.llVal);
+    if (vt == (int32_t)VT_UI8) return vb6_OctLng64((int64_t)v.ullVal);
+    return vb6_OctW(vb6_VariantToLong(v), vt);
 }
 

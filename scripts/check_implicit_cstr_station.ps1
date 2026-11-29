@@ -578,5 +578,74 @@ if ($r15Bad.Count -gt 0) {
 }
 Write-Host ('  R15 narrow-store single authority OK (names 3/1 file, table asked at ' + $tblTotal +
             ' sites, assigned at ' + $ncaTotal + ', veto-ordered class-field ask, With leg wrapped)')
-Write-Host 'PASS implicit_cstr_station (R1..R15)'
+
+# ---- R16 ----
+# 账 #305 §11.153 (第一百七十一刀): Currency 是 double 承载, 拼串格式化必须与 Double 共一臂。
+# 病: Currency 的**属性读**经 memberReturnTypes 答 Currency (cgen_util_type.cpp:652), 而
+# wrapToBSTR 的分档 switch 没有 Currency 臂 ⇒ 落 default 的 vb6_CStrLong((int64_t)double):
+# 10.5 打 "10"、10.5+1 打 "11" (tests/b171_currency_prop_str)。变量那一形以前就对，因为
+# 它的符号档走 Double —— 同一只值两条路两个答案，就是这一条要钉的。
+$r16Bad = @()
+$fmtFiles = @($srcCodeByFile.Keys | Where-Object { (Split-Path -Leaf $_) -eq 'cgen_expr_binary_util.cpp' })
+if ($fmtFiles.Count -ne 1) {
+    $r16Bad += ('R16 cgen_expr_binary_util.cpp appeared ' + $fmtFiles.Count + ' time(s) in the census')
+} else {
+    $fmt = $srcCodeByFile[$fmtFiles[0]]
+    $curArm = ([regex]::Matches($fmt, [regex]::Escape('case Vb6Type::Currency: return "vb6_CStrDbl('))).Count
+    if ($curArm -ne 1) {
+        $r16Bad += ('R16 Currency format arm = ' + $curArm + ', want 1 (VB6 Currency rides double here)')
+    }
+    if ($fmt -match 'case Vb6Type::Currency:\s*return "vb6_CStrLong') {
+        $r16Bad += 'R16 Currency is formatted through vb6_CStrLong again - that is the truncation bug'
+    }
+    $arms = ([regex]::Matches($fmt, 'case Vb6Type::\w+:')).Count
+    if ($arms -lt 16) {
+        $r16Bad += ('R16 formatter arms = ' + $arms + ', want >= 16 (a dropped arm falls through to CStrLong)')
+    }
+}
+$run171 = Join-Path $Root 'tests\run_tests.ps1'
+if (-not (Test-Path -LiteralPath $run171)) {
+    $r16Bad += 'R16 tests/run_tests.ps1 not found - cannot census the fixture'
+} else {
+    $runner = [IO.File]::ReadAllText($run171)
+    $fx = ([regex]::Matches($runner, "Test-Vbp 'b171_currency_prop_str")).Count
+    if ($fx -ne 2) {
+        $r16Bad += ('R16 b171 fixture cells = ' + $fx + ', want 2 (x64 + x86)')
+    }
+}
+if ($r16Bad.Count -gt 0) {
+    Write-Host ('FAIL implicit_cstr_station R16 (Currency formats through the double arm): ' + ($r16Bad -join ' | '))
+    exit 1
+}
+Write-Host ('  R16 Currency<=>Double format arm OK (1 arm, ' + $arms + ' arms total, fixture x64+x86)')
+
+# ---- R17 ----
+# 账 #305 §11.157 (第一百七十四刀): Boolean **数组元素**读的声明档。
+# 病: inferExprType 对数组元素读一律答 Variant ⇒ 拼串走装箱 (int16 → VT_I2) ⇒
+# VB6 的 "True" 变成 "-1"。只补 Boolean 一档 —— 其余档装箱后的格式化结果与直连
+# CStrLong/CStrDbl 相同 (实测 Q1..Q4), 加档是另一刀的事。
+$r17Bad = @()
+$typeSrc = [IO.File]::ReadAllText((Join-Path $Root 'src\backend\cgen_util_type.cpp'))
+$helpSrc = [IO.File]::ReadAllText((Join-Path $Root 'src\backend\detail\util\cgen_helpers.inc'))
+$defN  = ([regex]::Matches($typeSrc, 'bool CCodeGen::arrayElemIsDeclaredBoolean\(')).Count
+$declN = ([regex]::Matches($helpSrc, 'bool arrayElemIsDeclaredBoolean\(const IndexOrCallExpr& call\) const;')).Count
+$askN  = ([regex]::Matches($typeSrc, 'if \(arrayElemIsDeclaredBoolean\(call\)\) return Vb6Type::Boolean;')).Count
+$boolAsk = ([regex]::Matches($typeSrc, 'it->second == Vb6Type::Boolean')).Count
+if ($defN -ne 1)  { $r17Bad += ('R17 declared-elem helper def = ' + $defN + ', want 1') }
+if ($declN -ne 1) { $r17Bad += ('R17 declared-elem helper decl = ' + $declN + ', want 1') }
+if ($askN -ne 1)  { $r17Bad += ('R17 infer arm ask = ' + $askN + ', want 1') }
+if ($boolAsk -ne 1) { $r17Bad += ('R17 boolean-only guard = ' + $boolAsk + ', want 1 (do not widen the arm)') }
+if (-not (Test-Path -LiteralPath $run171)) {
+    $r17Bad += 'R17 tests/run_tests.ps1 not found'
+} else {
+    $runner17 = [IO.File]::ReadAllText($run171)
+    $fx17 = ([regex]::Matches($runner17, "Test-Vbp 'b177_bool_arr_str")).Count
+    if ($fx17 -ne 2) { $r17Bad += ('R17 b177 fixture cells = ' + $fx17 + ', want 2 (x64 + x86)') }
+}
+if ($r17Bad.Count -gt 0) {
+    Write-Host ('FAIL implicit_cstr_station R17 (Boolean array element formatted as -1): ' + ($r17Bad -join ' | '))
+    exit 1
+}
+Write-Host '  R17 Boolean array element keeps True/False OK'
+Write-Host 'PASS implicit_cstr_station (R1..R17)'
 exit 0

@@ -312,6 +312,23 @@ void CCodeGen::visit(AssignmentStmt& node) {
                 stmtAbortTmpType_ = mapType(tgtT79);
             }
         }
+        // 第一百九十二刀 (§11.175): 右值里**直接调用了自身没有 On Error 的工程过程** ——
+        // 那次 raise 必然爬出被调方, 调用方这条语句随即被中止 (真机 .temp/k192p/P218.bas:
+        // D1 x=-1 / D5 x=-1 / D7 arr0=-1 / D8 mPub=-1 / D11 x=-1 / D13 x=-1, Err 留 11)。
+        // 反例是同一张表里的 D2 (被调方 On Error Resume Next 吞掉但不清 Err ⇒ x=5) 与
+        // D10 (被调方自带 GoTo 处理器 ⇒ x=3): 它们的序号**也**变了, 所以只靠序号一变就
+        // 中止的老判据会把这两格写错 —— 这一刀的区别全部落在「被调方有没有处理器」上,
+        // 由 procHasErrHandler_ 静态给出。
+        // 目标档只开到整型/Double/String: 这三档的守卫与临时量机制已在 (第七十九/八十四/
+        // 八十五刀); Variant 目标的临时量要另造 (`(VARIANT)0` 不是合法初始化), 留作 backlog。
+        if ((tgtInt79 || tgtDbl97 || tgtT79 == Vb6Type::String) && node.value
+            && exprCallsUnprotectedProc(node.value.get())) {
+            mayRaise79 = true;
+            if (tgtInt79 || tgtDbl97) {
+                stmtAbortTmp_ = true;
+                stmtAbortTmpType_ = mapType(tgtT79);
+            }
+        }
         if (mayRaise79) {            const std::string gv79 = "_e" + std::to_string(stmtAbortSeq_++);
             c_.emitLine("const int32_t " + gv79 + " = vb6_ErrSerial();");
             stmtAbortGuard_ = gv79;
@@ -334,6 +351,15 @@ void CCodeGen::visit(AssignmentStmt& node) {
     // 改前这里把读取侧的折算当左值: `vb6_App_EXEName() = vb6_BSTR_FromStr(L"...")` ⇒ C2106,
     // 整棵工程编不过。读写各一处出口: 写落 vb6_SetAppTitle (RTL 自持一份副本, 借入不交出),
     // 读走 vb6_App_Title。局部同名变量优先 (VB6 里局部遮蔽内建名), 与读取侧同一判据。
+    // §11.218 (第二百三十五刀): 「右值按 BSTR 交给 setter」只有一位主人 —— `App.Title` 与
+    // `Err.Source` / `Err.Description` 三处写面共用这一枚。两处各抄一遍的话，
+    // `check_app_title_authority` 的 R7 会把它数成两处出口（实测：那次 CI 红在 R7 = 2）。
+    // 数值/串的折算仍只走 wrapToBSTR（既有口径）。
+    auto emitBSTRValue = [&]() -> std::string {
+        emitExpr(*node.value);
+        return wrapToBSTR(std::move(lastExpr_), *node.value);
+    };
+
     if (node.target && node.target->kind == ASTNodeKind::MemberAccessExpr) {
         auto& maAt = static_cast<MemberAccessExpr&>(*node.target);
         if (maAt.object && maAt.object->kind == ASTNodeKind::IdentifierExpr) {
@@ -341,9 +367,40 @@ void CCodeGen::visit(AssignmentStmt& node) {
                 static_cast<IdentifierExpr&>(*maAt.object).name);
             const std::string memAt = Symbol::toLower(maAt.memberName);
             if (objAt == "app" && memAt == "title" && !knownLocalVars_.count(objAt)) {
-                emitExpr(*node.value);
-                std::string rhsAt = wrapToBSTR(std::move(lastExpr_), *node.value);
+                std::string rhsAt = emitBSTRValue();
                 c_.emitLine("vb6_SetAppTitle(" + rhsAt + ");");
+                memObjLetScalar_ = savedLetScalar;
+                return;
+            }
+            // §11.218 (第二百三十五刀): `Err.Source = v` / `Err.Description = v`。
+            // 真机 .temp/k226p/p330.txt 的 A1/A4/A5/A7/A10: 赋值只动那一格文本，`Err.Number` 不动；
+            // `Err.Clear` 才把两格一起清掉。以前这里把读取侧的折算当左值：
+            // `vb6_ErrSource() = ...` ⇒ error C2106（探针的两段就是这么报的）。读写各一处出口，
+            // 写落 RTL 的两枚 setter（各自拷一份真 BSTR，理由见 vb6rtl.c 的所有权注释）。
+            if ((objAt == "err" || objAt == "lasterror") &&
+                (memAt == "source" || memAt == "description") &&
+                !knownLocalVars_.count(objAt)) {
+                std::string rhsErr = emitBSTRValue();
+                c_.emitLine(std::string("vb6_ErrSet") +
+                            (memAt == "source" ? "Source" : "Description") +
+                            "(" + rhsErr + ");");
+                memObjLetScalar_ = savedLetScalar;
+                return;
+            }
+            // §11.219 (第二百三十六刀): `Err.HelpFile = v` / `Err.HelpContext = v`。
+            // 真机 .temp/k227p/P331 的 B1/B6/B8: 赋值只动那一格文本/数，`Err.Number` 不动；
+            // 真机 B7 显式赋空串/0 就是空串/0（与 A7 同口径）。
+            if ((objAt == "err" || objAt == "lasterror") && memAt == "helpfile" &&
+                !knownLocalVars_.count(objAt)) {
+                std::string rhsHf = emitBSTRValue();
+                c_.emitLine("vb6_ErrSetHelpFile(" + rhsHf + ");");
+                memObjLetScalar_ = savedLetScalar;
+                return;
+            }
+            if ((objAt == "err" || objAt == "lasterror") && memAt == "helpcontext" &&
+                !knownLocalVars_.count(objAt)) {
+                emitExpr(*node.value);
+                c_.emitLine("vb6_ErrSetHelpContext((int32_t)(" + lastExpr_ + "));");
                 memObjLetScalar_ = savedLetScalar;
                 return;
             }

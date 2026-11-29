@@ -73,6 +73,21 @@ BSTR vb6_StrConv(BSTR text, int32_t conversion, int32_t localeID) {
     int32_t len = vb6_BSTR_Len(text);
     if (len == 0) return vb6_BSTR_Empty();
 
+    /* 账 #305 §11.173 (第一百九十刀): 档位校验先于一切。
+       TB 读数 (.temp/k189p/TB_StrConv.bas):
+         X1  StrConv("abc", vbUnicode + vbUpperCase) -> ERR 5
+         X3  StrConv("abc", 999)                     -> ERR 5
+       规则: 只认 0..255 那位域; vbUnicode 与 vbFromUnicode 不许同时出现;
+       字节重解释两档不许与大小写档同用。改前 999 被 `& 0x3C` 拆成 vbWide+vbHiragana
+       走了 LCMapStringEx, 交出全角串 (真机是 ERR 5) —— 那是位域截得太松。
+       注: 值那半边仍是旧的 (raise 之后调用方照样拿到空串), 归 §11.173 在册第一條. */
+    int32_t caseBits = conversion & 3;
+    int32_t byteBits = conversion & 0xC0;
+    if ((conversion & ~0xFF) != 0 || byteBits == 0xC0 || (byteBits && caseBits)) {
+        vb6_ErrRaiseNumber(5);
+        return vb6_BSTR_Empty();
+    }
+
     /* vbUpperCase=1, vbLowerCase=2, vbProperCase=3 - simple wchar transforms */
     if (conversion == 1 || conversion == 2 || conversion == 3) {
         wchar_t* buf = (wchar_t*)malloc((len + 1) * sizeof(wchar_t));
@@ -111,7 +126,7 @@ BSTR vb6_StrConv(BSTR text, int32_t conversion, int32_t localeID) {
         if (conversion & 8)  mapFlags |= 0x00400000; /* LCMAP_HALFWIDTH */
         if (conversion & 16) mapFlags |= 0x00200000; /* LCMAP_KATAKANA */
         if (conversion & 32) mapFlags |= 0x00100000; /* LCMAP_HIRAGANA */
-        if (mapFlags == 0) goto strconv_unicode;
+        if (mapFlags == 0) return SysAllocStringLen(text, len);
 
         /* Determine locale name from localeID */
         wchar_t localeName[85];
@@ -142,8 +157,40 @@ BSTR vb6_StrConv(BSTR text, int32_t conversion, int32_t localeID) {
         return result;
     }
 
-strconv_unicode:
-    /* vbUnicode=64, vbFromUnicode=128: no-op (internal strings are already Unicode) */
+    /* 账 #305 §11.173 (第一百九十刀): vbUnicode=64 —— 把 BSTR 的 UTF-16LE 字节缓冲
+       当 ANSI (CP_ACP) 字节流重解释。TB 读数 S1: StrConv("ABC", vbUnicode) 是
+       "A\0B\0C\0" (len 6) —— 正是 A 的 ACP 解码把 ASCII 尾部那个 00 也转成了 U+0000。 */
+    if (byteBits == 0x40) {
+        int32_t nBytes = len * 2;
+        int need = MultiByteToWideChar(CP_ACP, 0, (const char*)text, (int)nBytes, NULL, 0);
+        if (need <= 0) return SysAllocStringLen(text, len);
+        BSTR out = SysAllocStringLen(NULL, (UINT)need);
+        if (!out) return vb6_BSTR_Empty();
+        MultiByteToWideChar(CP_ACP, 0, (const char*)text, (int)nBytes, out, need);
+        return out;
+    }
+
+    /* vbFromUnicode=128 —— 反向: 先窄化成 ACP 字节, 再把字节流当 UTF-16LE 重解释。
+       TB 读数 S2: StrConv("ABC", vbFromUnicode) 的 Len 是 1, 内容是 0x4241 ('A','B'
+       两个字节) —— 宽字符数取 **floor(字节数/2)**。尾巴那半个字节在 TB 里藏在字节串的
+       隐式长度里 (所以 S6 的双重往返还能把那枚 'C' 捞回来), C3 的 String 没有那个字段,
+       那两个格归 §11.173 在册第二條。 */
+    if (byteBits == 0x80) {
+        int need = WideCharToMultiByte(CP_ACP, 0, text, (int)len, NULL, 0, NULL, NULL);
+        if (need <= 0) return vb6_BSTR_Empty();
+        char* buf = (char*)malloc((size_t)need + 2);
+        if (!buf) return vb6_BSTR_Empty();
+        WideCharToMultiByte(CP_ACP, 0, text, (int)len, buf, need, NULL, NULL);
+        memset(buf + need, 0, 2);
+        int32_t wcount = (int32_t)(need / 2);
+        BSTR out = SysAllocStringLen(NULL, (UINT)wcount);
+        if (!out) { free(buf); return vb6_BSTR_Empty(); }
+        if (wcount > 0) memcpy(out, buf, (size_t)wcount * sizeof(wchar_t));
+        free(buf);
+        return out;
+    }
+
+    /* conversion == 0 与其余未列档: 原样 (TB 读数 C4: StrConv("abc", 0) = "abc") */
     (void)localeID;
     return SysAllocStringLen(text, len);
 }
@@ -364,6 +411,8 @@ static BSTR vb6_SA_ReadJoinStrAt(struct vb6_SafeArray1D* arr, int32_t index, int
             case vb6_sa_single:   v.vt = vb6_vtSingle;   v.fltVal = *(float*)slot; break;
             case vb6_sa_double:   v.vt = vb6_vtDouble;   v.dblVal = *(double*)slot; break;
             case vb6_sa_currency: v.vt = vb6_vtCurrency; v.cyVal = *(int64_t*)slot; break;
+            /* 账 §11.181: Date 元素以前落 default → 13 / 空串; 真机按日期文本输出 */
+            case vb6_sa_date:     v.vt = vb6_vtDate;     v.dblVal = *(double*)slot; break;
             default:
                 vb6_ErrRaise(13, vb6_BSTR_FromStr(L"VBA.Information"),
                              vb6_BSTR_FromStr(L"Type mismatch"));
@@ -412,6 +461,7 @@ static BSTR vb6_SA_ReadFilterText(struct vb6_SafeArray1D* arr, int32_t index,
             case vb6_sa_single:   v.vt = vb6_vtSingle;   v.fltVal = *(float*)slot; break;
             case vb6_sa_double:   v.vt = vb6_vtDouble;   v.dblVal = *(double*)slot; break;
             case vb6_sa_currency: v.vt = vb6_vtCurrency; v.cyVal = *(int64_t*)slot; break;
+            case vb6_sa_date:     v.vt = vb6_vtDate;     v.dblVal = *(double*)slot; break;  /* 账 §11.181 */
             default:
                 if (hasText) *hasText = 0;
                 return vb6_BSTR_Empty();
@@ -435,6 +485,7 @@ static void vb6_SA_ReadVariantAt(struct vb6_SafeArray1D* arr, int32_t index, vb6
         case vb6_sa_single:   out->vt = vb6_vtSingle;   out->fltVal = *(float*)slot; break;
         case vb6_sa_double:   out->vt = vb6_vtDouble;   out->dblVal = *(double*)slot; break;
         case vb6_sa_currency: out->vt = vb6_vtCurrency; out->cyVal = *(int64_t*)slot; break;
+        case vb6_sa_date:     out->vt = vb6_vtDate;     out->dblVal = *(double*)slot; break;  /* 账 §11.181 */
         default: out->vt = vb6_vtEmpty; break;
     }
 }
@@ -725,10 +776,85 @@ static void vb6_fmtGroupThousands(wchar_t* buf, int32_t groupDigits) {
 // 注: FormatCurrency 的 `¥`(U+00A5) 前缀**本来就没坏** —— 曾经看到的 "гд" 是终端
 // 误解码: 936 下 vb6_ConWriteHandle 正确写出 GBK 双字节 A3A4(即全角"￥"),
 // 65001 下写出 UTF-8 C2A5; 码点探针实测 BSTR 内首字符恒为 U+00A5。别当 bug 修。
+// §11.170 (第一百八十七刀): FormatNumber / FormatCurrency / FormatPercent 的进位是**十进制**
+// 半值远离零, 不是 C 运行库 %.*f 的二进制「五成双」。真机读数 (.temp/k187p/P207/P208):
+//   FormatNumber(1.005, 2) = "1.01"   (二进制展开是 1.00499… ⇒ %.*f 给 1.00)
+//   FormatNumber(2.675, 2) = "2.68"   FormatNumber(0.145, 2) = "0.15"
+//   FormatNumber(9.995, 2) = "10.00"  (要连进位)   -9.995 ⇒ "-10.00"
+//   FormatNumber(0.5, 0) = "1"        FormatNumber(2.5, 0) = "3"      (远离零, 不是成双)
+//   FormatNumber(1.0049999, 2) = "1.00"  (不减成 1.01 ⇒ 先归到 15 位有效数字的十进制文本)
+//   FormatNumber(0.4999999999999999, 0) = "1"  (15 位十进制 = 0.5 ⇒ 半值进)
+//   FormatNumber(1E+15, 2) = "1,000,000,000,000,000.00" (不走科学记数)
+// 所以先拿 %.15g 的十进制文本 (科学形/超 15 位有效数字回到 %.*f, 真机那两档也是全位展开),
+// 再在文本上做十进制进位。
+static void vb6_fmtRoundDecimalText(wchar_t* s, int digits) {
+    wchar_t buf[192];
+    int neg = 0;
+    const wchar_t* p = s;
+    if (*p == L'-') { neg = 1; p++; }
+    wchar_t intd[64]; int il = 0;
+    while (*p >= L'0' && *p <= L'9' && il < 60) intd[il++] = *p++;
+    intd[il] = L'\0';
+    wchar_t frd[96]; int fl = 0;
+    if (*p == L'.') {
+        p++;
+        while (*p >= L'0' && *p <= L'9' && fl < 90) frd[fl++] = *p++;
+    }
+    frd[fl] = L'\0';
+    int up = 0;
+    if (digits >= 0 && digits < fl) {
+        wchar_t d = frd[digits];
+        if (d > L'5') up = 1;
+        else if (d == L'5') up = 1;   // 半值也进 (away from zero); 1.0049… 那格由 15 位文本区分
+    }
+    wchar_t comb[192]; int cl = 0;
+    if (il == 0) comb[cl++] = L'0';
+    else for (int i = 0; i < il; i++) comb[cl++] = intd[i];
+    int cut = cl;
+    for (int i = 0; i < digits; i++) comb[cl++] = (i < fl) ? frd[i] : L'0';
+    comb[cl] = L'\0';
+    if (up) {
+        int i = cl - 1;
+        for (;;) {
+            if (comb[i] == L'9') { comb[i] = L'0'; }
+            else { comb[i] = (wchar_t)(comb[i] + 1); break; }
+            if (i == 0) {
+                memmove(comb + 1, comb, (wcslen(comb) + 1) * sizeof(wchar_t));
+                comb[0] = L'1'; cl++; cut++;
+                break;
+            }
+            i--;
+        }
+    }
+    int o = 0;
+    if (neg) buf[o++] = L'-';
+    for (int i = 0; i < cut; i++) buf[o++] = comb[i];
+    if (digits > 0) {
+        buf[o++] = L'.';
+        for (int i = cut; i < cl; i++) buf[o++] = comb[i];
+    }
+    buf[o] = L'\0';
+    wcscpy(s, buf);
+}
+
+// 定型到 digits 位小数; 十万以上 / 超 15 位有效数字那一档回 %.*f (与真机同形)。
+// §11.171: 非 static —— `Format` 数值格式串的定点进位也走这一枚 (同一个十进制口径)。
+void vb6_fmtFixedText(double v, int digits, wchar_t* out, int cap) {
+    wchar_t t[128];
+    swprintf(t, 128, L"%.15g", v);
+    int sci = 0;
+    for (const wchar_t* p = t; *p; p++) if (*p == L'E' || *p == L'e') { sci = 1; break; }
+    if (!sci) {
+        vb6_fmtRoundDecimalText(t, digits);
+        if ((int)wcslen(t) < cap) { wcscpy(out, t); return; }
+    }
+    swprintf(out, (size_t)cap, L"%.*f", digits, v);
+}
+
 BSTR vb6_FormatCurrency(double value, int32_t numDigits, int32_t incLeading, int32_t useParens, int32_t groupDigits) {
     if (numDigits < 0) numDigits = 2;
     wchar_t numBuf[96];
-    swprintf(numBuf, 96, L"%.*f", (int)numDigits, value);
+    vb6_fmtFixedText(value, (int)numDigits, numBuf, 96);   // §11.170
     // §B213: 这一位改前是 `(void)incLeading; (void)groupDigits` **两个一起丢掉**。
     //   两枚都在括号/符号**之前**定形 —— 千分位必须先插好，否则 `(`/`¥` 会被当成一位数字数错。
     vb6_fmtDropLeadingZero(numBuf, incLeading);      // §B213
@@ -762,7 +888,7 @@ BSTR vb6_FormatCurrency(double value, int32_t numDigits, int32_t incLeading, int
 BSTR vb6_FormatNumber(double value, int32_t numDigits, int32_t incLeading, int32_t useParens, int32_t groupDigits) {
     if (numDigits < 0) numDigits = 2;
     wchar_t numBuf[96];
-    swprintf(numBuf, 96, L"%.*f", (int)numDigits, value);
+    vb6_fmtFixedText(value, (int)numDigits, numBuf, 96);   // §11.170
     // §B213: 这一位改前是 `(void)incLeading` 直接丢掉 ⇒ `FormatNumber(0.5,2,False)` 交 `0.50`，
     //   运行期是 `.50`。千分位那一枚改前是**手写的一遍**（含负号回填那套 memmove），现在也一并
     //   走同一位主人：负号交给 `vb6_fmtDropLeadingZero` / `vb6_fmtGroupThousands` 各自处理。
@@ -774,8 +900,9 @@ BSTR vb6_FormatNumber(double value, int32_t numDigits, int32_t incLeading, int32
 BSTR vb6_FormatPercent(double value, int32_t numDigits, int32_t incLeading, int32_t useParens, int32_t groupDigits) {
     if (numDigits < 0) numDigits = 2;
     wchar_t buf[96];
-    /* 百分比: 值 ×100 再加 '%' —— 用 %.*f 直接成型, 不套用二次格式串 */
-    swprintf(buf, 96, L"%.*f%%", (int)numDigits, value * 100.0);
+    /* 百分比: 值 ×100 再加 '%' —— 先按十进制定型 (§11.170), 再手接 '%' */
+    vb6_fmtFixedText(value * 100.0, (int)numDigits, buf, 92);
+    wcscat(buf, L"%");
     // §B213: 改前 `(void)incLeading` 且 groupDigits 压根没接（运行期 `1,234.50%` / `.50%` 两格
     //   都交不出来）。⚠ buf 里带着 '%'，所以两位主人必须都按「数字跑」而不是「到 '.' 为止」来看。
     vb6_fmtDropLeadingZero(buf, incLeading);          // §B213

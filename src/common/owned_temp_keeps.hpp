@@ -47,6 +47,10 @@ struct OwnedTempException {
 inline const OwnedTempException* ownedTempExceptions() {
     static const OwnedTempException kRows[] = {
         { "vb6_AbsV",            0, '1', "ret" },
+        // §11.225 (第二百四十三刀): `&` 两侧都能是 Null 时的那一枚 —— 它把实参 0 交给
+        // vb6_VariantString（那一枚已登记为 store，指针落进比调用活得久的壳）⇒
+        // 推导给 '1'/'store'，登记为例外 = 不提名。实参 1 是 handoff 给 vb6_AmpStr。
+        { "vb6_AmpVar",          0, '1', "store" },
         { "vb6_ArraySetVariant",  2, '1', "write" },
         // C30-11 第七十六刀 (§B224): Boolean 目标上的 Null —— 报 94 且目标不变
         // (真机 NullExtProbe A4)。派生侧给的是 keeps=1 'store' ⇒ 不提名。
@@ -62,6 +66,9 @@ inline const OwnedTempException* ownedTempExceptions() {
         { "vb6_DecimalToR8",      0, '1', "store" },
         { "vb6_DecSetTag",        0, 'U', "handoff-unknown:vb6_DEC_VT" },
         { "vb6_ErrRaise",         1, '1', "store" },
+        // §11.219 (第二百三十六刀): 五参 Raise 的三枚 BSTR 都落进全局 vb6_err（源/描述/helpfile）
+        // ⇒ 与三参那一枚同口径：存指针，不提名。
+        { "vb6_ErrRaiseEx",       1, '1', "store" },
         // C30-11 第六十四刀: HexV/OctV 把 vb6_Hex/Oct 的 BSTR 交给 vb6_VariantString
         // （那一枚已登记为 store ⇒ 指针落进比调用活得久的壳）⇒ 本表按 statically 推导的
         // '1'/'store' 登记 = 不提名。与 scripts/owned_temp_keeps_164.txt 的 K5/K12 同源。
@@ -75,6 +82,7 @@ inline const OwnedTempException* ownedTempExceptions() {
         { "vb6_UCaseV",           0, '1', "store" },
         { "vb6_LCaseV",           0, '1', "store" },
         { "vb6_ErrRaise",         2, '1', "store" },
+        { "vb6_ErrRaiseEx",       2, '1', "store" },
         { "vb6_ho_setVariantBstr",1, '1', "store" },
         { "vb6_IIfVariant",       1, '1', "ret+write" },
         { "vb6_IIfVariant",       2, '1', "ret+write" },
@@ -115,7 +123,7 @@ inline const char* const* ownedTempClosedExits() {
 // check_bstr_borrow_slot.ps1 的 Q6 从 RTL 双向推导钉住）。
 inline const char* const* ownedTempBorrowedExits() {
     static const char* const kBorrowed[] = {
-        "vb6_ErrDescription", "vb6_ErrSource", "vb6_ho_variantToBstr",
+        "vb6_ErrDescription", "vb6_ErrSource", "vb6_ErrHelpFile", "vb6_ho_variantToBstr",
         0,                                // 空哨兵（遍历靠它收尾；0 = 空指针常量）
     };
     return kBorrowed;
@@ -144,6 +152,11 @@ struct OwnedTempConsumes {
 inline const OwnedTempConsumes* ownedTempConsumes() {
     static const OwnedTempConsumes kConsumes[] = {
         { "vb6_BSTR_ConcatFree", 0, '0' },
+        // §11.236 (第二百五十四刀): vb6_LikeX 按 ownSrc/ownPat **条件性**收回两格。
+        // 发码侧那两位是字面量 0/1, 但对账表只认 (出口名, 格号) ⇒ 登记成条件性 ('1'),
+        // 两格都不许提名, 否则语句末再放一次就是双放。
+        { "vb6_LikeX",           0, '1' },
+        { "vb6_LikeX",           1, '1' },
         // 第九十九刀: 成功路把 source 交给 AssignMove（keeps=1）；中止路自己放掉。
         // 消费轴要这一格，否则调用方会再放一次（双放）。
         { "vb6_BSTR_AssignMoveIfOk", 1, '0' },
@@ -154,6 +167,10 @@ inline const OwnedTempConsumes* ownedTempConsumes() {
         { "vb6_IIfVariant",      1, '1' },
         { "vb6_IIfVariant",      2, '1' },
         { "vb6_LSetFree",        0, '0' },
+        // §11.230 (第二百四十八刀): vb6_MidSetV 在写回前先 VariantClear(target) ——
+        // 那是**出参**（调用方交的是变量地址 &v，不是临时量），清一次是语义要求；
+        // 消费轴登记它，免得发码侧对同一格再放一次。
+        { "vb6_MidSetV",         0, '0' },
         // C30-10 第五十六刀: Str$ 数值档的共用尾巴（static，只活在 RTL 里）—— 它接管并
         // SysFreeString 掉 CStr 交来的那枚数字文本。普查从 RTL 实读得到这一格，
         // 这里不登记就报 K13d（发码侧会双放）；名字进不了用户 TU，所以这行是**对账用**的。
@@ -242,7 +259,10 @@ inline const char* const* ownedTempOwnedReturnExits() {
         "vb6_Console_ReadKey",
         "vb6_Console_ReadLine",
         "vb6_CStr",
-"vb6_CStrStrict",
+        // §11.225 (第二百四十三刀): `&` 的 Null 侧折算 —— 交出去的是 vb6_CStr 现造的串
+        // （Null 那格给 NULL，不是新造 ⇒ 由拼接站当空串接）。
+        "vb6_AmpStr",
+        "vb6_CStrStrict",
         "vb6_CStrBool",
         "vb6_CStrByte",
         "vb6_CStrDate",
@@ -262,6 +282,12 @@ inline const char* const* ownedTempOwnedReturnExits() {
         // VARIANT 子表那一侧同名单，见 ownedTempOwnedVariantExits）。
         "vb6_FixV",
         "vb6_IntV",
+        // §11.207 (第二百二十四刀): Round 的变体位 —— 与 Int/Fix 同形（新造的 VARIANT，
+        // 子类型跟载体），VARIANT 子表那一侧同名。
+        "vb6_RoundV",
+        // §11.207 (第二百二十四刀): Int/Fix/Round 共享的「按载体装回哪一档」——自己也是
+        // 一枚交出新造 VARIANT 的出口（三枚只委托它）。
+        "vb6_VariantNumSameKind",
         // C30-11 第七十一刀: Len 的变体位交回一枚新造的 VARIANT(Long)。
         // （Trim 一族不在此名单: 它们推导为 '1'/'store', 走 ownedTempExceptions。）
         "vb6_LenV",
@@ -275,6 +301,9 @@ inline const char* const* ownedTempOwnedReturnExits() {
         "vb6_DecimalToBSTR",
         "vb6_Dir",
         "vb6_Environ",
+        // §11.217 (第二百三十四刀): 号 ⇒ 默认描述的出口**现造**一枚 BSTR（vb6_BSTR_FromStr）。
+        // 推导侧（K13）认它 owned；这里不登记，发码侧就会把一枚它以为不是新造的值放掉。
+        "vb6_ErrDefaultDescription",
         // Print#/Write# 的格式化族（交出去的都是新造的 BSTR，归调用方所有）
         "vb6_FileBoolText",
         "vb6_FileDateText",
@@ -288,6 +317,21 @@ inline const char* const* ownedTempOwnedReturnExits() {
         "vb6_FormatPercent",
         "vb6_GetSetting",
         "vb6_Hex",
+        // §11.210 (第二百二十七刀): 宽度出口同一张"新造 BSTR"表 ——
+        // *Int / *Byte / *W / *Slot 都是 vb6_BSTR_FromStr 的产物。
+        "vb6_HexInt",
+        "vb6_HexByte",
+        "vb6_HexW",
+        "vb6_HexSlot",
+        // §11.220 (第二百三十七刀): 第四阶（64 位载体）也是 vb6_BSTR_FromStr 的产物，
+        // 与前三阶同一张“新造 BSTR”表。
+        // §11.223 (第二百四十一刀): `Error(n)` 每次都给一枚新造的 BSTR（0 那格给 NULL ⇒ 由槽/赋值站接）。
+        "vb6_ErrorFunc",
+        "vb6_HexLng64",
+        "vb6_OctLng64",
+        // §11.221 (第二百三十八刀): 第五阶（指针宽）的两枚也是现造（转手给前两阶的出口）。
+        "vb6_HexLngPtr",
+        "vb6_OctLngPtr",
         "vb6_InputB",
         "vb6_InputBox",
         "vb6_InputString",
@@ -307,6 +351,10 @@ inline const char* const* ownedTempOwnedReturnExits() {
         "vb6_MonthName",
         "vb6_NumToBSTRDefault",
         "vb6_Oct",
+        "vb6_OctInt",
+        "vb6_OctByte",
+        "vb6_OctW",
+        "vb6_OctSlot",
         "vb6_PA_GetBSTR",
         "vb6_Partition",
         "vb6_Printer_DeviceName",
@@ -389,6 +437,10 @@ inline const char* const* ownedTempOwnedVariantExits() {
         // 推导为 alias/store，走 ownedTempExceptions）。
         "vb6_FixV",
         "vb6_IntV",
+        // §11.207 (第二百二十四刀): Round(Variant) 同档 —— 交出一枚新造的 VARIANT，
+        // 子类型跟载体（RTL 里三枚同问 vb6_VariantNumSameKind）。
+        "vb6_RoundV",
+        "vb6_VariantNumSameKind",
         "vb6_LenV",          // C30-11 第七十一刀: Len(Variant) 交出一枚新造的 VARIANT
         "vb6_LenBV",         // C30-11 第九十一刀: LenB(Variant) 同档（新造的 VARIANT(Long)）
         "vb6_VCmpNullV",

@@ -1498,6 +1498,22 @@ std::string CCodeGen::fixedStrLenOfExpr(const ASTNode& expr,
         if (mit == uit->second.end()) return "";
         return mit->second;
     }
+    // ④ §11.232 (第二百五十刀): 定长串**数组元素** `a(1)` / `b(1,2)` —— 基名在
+    //    fixedStrArrayElemLen_ 里 (数组声明处登记, 模块级那份跨过程恢复)。
+    //    不认这一档的后果 (真机 P362 B10/B11): `a(1) = "abcdefgh"` 原样存 8 个字符、
+    //    `a(2) = "ab"` 不补空格 —— 元素被当成普通动态串槽。
+    //    只认「基名 + 下标」这一形: 函数调用 `F(1)` 的 callee 也是标识符, 但它不会在
+    //    这张表里 (表只由 Dim/Private 的数组声明填), 所以不需要再区分调用/下标。
+    if (expr.kind == ASTNodeKind::IndexOrCallExpr) {
+        auto& icFs = static_cast<const IndexOrCallExpr&>(expr);
+        if (icFs.callee && icFs.callee->kind == ASTNodeKind::IdentifierExpr) {
+            const std::string baseFs = Symbol::toLower(
+                static_cast<const IdentifierExpr&>(*icFs.callee).name);
+            auto itFs = fixedStrArrayElemLen_.find(baseFs);
+            if (itFs != fixedStrArrayElemLen_.end()) return itFs->second;
+        }
+        return "";
+    }
     return "";
 }
 
@@ -1518,7 +1534,27 @@ std::string CCodeGen::appendUdtObjFieldMarker(const std::string& objExpr,
 
 
 // Fix 084o: 需要 int32_t 上下文中的 Variant 表达式 → vb6_VariantToLong 包装
+//
+// 账 #305 §11.139 (第一百五十七刀): “读口已经交回标量”的那三档只在这里定义一次。
+bool CCodeGen::isScalarComReadText(const std::string& cExpr) {
+    return cExpr.compare(0, 18, "vb6_ComGetIntProp(") == 0
+        || cExpr.compare(0, 21, "vb6_ComGetDoubleProp(") == 0
+        || cExpr.compare(0, 23, "vb6_ComGetLongPtrProp(") == 0;
+}
+
 std::string CCodeGen::toLongIfVariant(const std::string& cExpr, const Expr* astExpr) {
+    // 账 #305 §11.139 (第一百五十七刀): **读口已经交回标量** 时不再套 VariantToLong。
+    //
+    // 撞见的形态 (`.temp/k158/p1`, 工程类 `Property Get V() As Variant`):
+    //     n = o.V   →   vb6_ChkLong(vb6_VariantToLong(vb6_ComGetIntProp(o, L"V")))
+    //     → **C2440**: int32_t 转不成 vb6_VARIANT（整份工程编不过）。
+    // 两站各说一套: 读口按目标档发出的是 `int32_t` 那一发（它内部已经做过
+    // VariantChangeType + VarClear），而这一问按 AST 的**声明档**（Variant）
+    // 又套了一层拆箱 —— 那一层要的入参是 vb6_VARIANT。
+    // 判据只看**已经发出来的那一段文本**（与 §11.137 同一条纪律：信发生过的事，
+    // 不信对它的描述），因此对今天能编译的表达式零影响：能走到这里的
+    // `vb6_ComGetIntProp(` 以前一律是 C2440。
+    if (isScalarComReadText(cExpr)) return cExpr;
     // 无类型 COM 属性读 (vb6_ComGetProp) 的静态 C 类型是 void* (指向 VARIANT)，
     // 参与算术/整除前必须先按 VB6 语义取值 (与 unwrapBareComCall108 同口径)。
     if (cExpr.compare(0, 15, "vb6_ComGetProp(") == 0)

@@ -48,6 +48,7 @@ void CCodeGen::visit(FunctionDecl& node) {
     knownDoubleVars_.clear();
     knownSingleVars_.clear();
     knownDateVars_.clear();   // Fix 175
+    knownCurrencyVars_.clear();   // §11.158 第一百七十五刀
     knownBoolVars_.clear();     // ai/022 W1
     knownByteVars_.clear();     // 账 #123
     knownIntVars_.clear();       // ai/009 5.10
@@ -59,6 +60,7 @@ void CCodeGen::visit(FunctionDecl& node) {
     // M22-fix: 只清空UDT变量map(旧条目会冲突), set类型不清空(WithEvents等模块级条目需跨过程保留)
     knownUdtVars_.clear();
     knownFixedStringLen_.clear();
+    fixedStrArrayElemLen_.clear();  // §11.232: 局部定长串数组的元素宽度（过程级）
     // Fix 010o: 清空局部变量集合
     knownLocalVars_.clear();
     procNonArrayLocalVars_.clear();
@@ -95,6 +97,7 @@ void CCodeGen::visit(FunctionDecl& node) {
     // `knownFixedStringLen_.clear()` 就把 declaration 阶段那条登记抹了
     // (`Private gT As String * 5` 的 `gT = "ab"` / `Len(gT)` 双双退回动态串口径)。
     knownFixedStringLen_.insert(moduleFixedStringLen_.begin(), moduleFixedStringLen_.end());
+    fixedStrArrayElemLen_.insert(moduleFixedStrArrayElemLen_.begin(), moduleFixedStrArrayElemLen_.end());  // §11.232
     knownDoubleVars_.insert(classDoubleMembers_.begin(), classDoubleMembers_.end());
     knownLongVars_.insert(classLongMembers_.begin(), classLongMembers_.end());
     // 账 #305 §B183: Integer 类字段的窄档名单也要在过程入口恢复一份，否则裸名成员左值问「有多窄」只查到放宽档。
@@ -227,6 +230,9 @@ void CCodeGen::visit(FunctionDecl& node) {
                 // Fix 175: Date 形参额外登记 —— C 层 Date/Double 同型, 只按
                 // C 类型串分派会让 inferExprType 看不见 Date (打出序列号)。
                 if (paramType == Vb6Type::Date) knownDateVars_.insert(pLower);
+                // §11.158 第一百七十五刀: Currency 形参也是 double 承载, 需另登记
+                // 才能让赋值站认出「定点 4 位」(currencyAssignWrap)。
+                if (paramType == Vb6Type::Currency) knownCurrencyVars_.insert(pLower);
             }
             else if (paramType == Vb6Type::Long || paramType == Vb6Type::Integer || paramType == Vb6Type::Boolean
                      || paramType == Vb6Type::Byte) {
@@ -527,6 +533,8 @@ void CCodeGen::visit(FunctionDecl& node) {
     hasOnError_ = hasOnErrorInStmts(node.body);
     // P14.1.2: 检测Resume/Resume Next
     hasResume_ = hasResumeInStmts(node.body);
+    // 第一百九十三刀 (§11.176): Resume Next 也要发 resume 点与 dispatch（见头文件注）。
+    hasResumeNext_ = hasResumeNextInStmts(node.body);
     inProtectedBlock_ = false;
     resumePointCounter_ = 0;
     dispatchPoints_.clear();
@@ -541,7 +549,8 @@ void CCodeGen::visit(FunctionDecl& node) {
     collectLabelWithDepth(node.body, 0, labelWithDepth_);
     if (hasOnError_) {
         c_.emitLine("jmp_buf vb6_local_err_jmp;");
-        if (hasResume_) {
+        errFrameReady_ = true;   // 第一百九十三刀: 本入口把帧/局部量/尾部 switch 三样发齐了
+        if (hasResume_ || hasResumeNext_) {
             c_.emitLine("int32_t vb6_err_resume_point = 0;");
             c_.emitLine("int32_t vb6_err_resume_next_point = 0;");
         }
@@ -609,7 +618,7 @@ void CCodeGen::visit(FunctionDecl& node) {
     c_.emitLine("return " + currentReturnVar_ + ";");
 
     // P14.1.2: Resume dispatch switch - 仅通过goto可达 (在return之后)
-    if (hasResume_ && !dispatchPoints_.empty()) {
+    if (!dispatchPoints_.empty()) {
         c_.emitLine("vb6_err_dispatch_switch:;");
         c_.emitLine("switch(vb6_err_dispatch) {");
         c_.indent();
@@ -634,6 +643,8 @@ void CCodeGen::visit(FunctionDecl& node) {
     hasGoSub_ = false;
     hasOnError_ = false;
     hasResume_ = false;
+    hasResumeNext_ = false;
+    errFrameReady_ = false;
     inProtectedBlock_ = false;
     dispatchPoints_.clear();
     currentErrorHandlerLabel_.clear();

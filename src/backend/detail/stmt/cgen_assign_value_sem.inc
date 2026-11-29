@@ -179,7 +179,16 @@
         // (§B 族早就在用的那一枚: 裸读是它的特例, 不会漏掉第一百零六刀那一形)。
         // 槽形 (数组元素 / UDT 字段 / 解引用) 不能浅搬 —— 那是**借来**的存储:
         // 一律 vb6_VariantAssign (Clear + 深拷贝), 再把临时量自己放掉 (它自有才放)。
-        if (node.value && exprHasLateBoundComRead(node.value.get())) {
+        if (node.value && (exprHasLateBoundComRead(node.value.get())
+                           // §11.214 (第二百三十一刀): 不止晚绑定读 —— 真机 .temp/k225p/P325
+                           // W1..W8/W10 量的是一句更宽的话：右值**任何**一次 raise
+                           // （94 转换 / 13 类型不符 / 11 除零）都把语句整条中止，
+                           // Variant 目标一个字都不写（十格全是 [keep]）。改前这一支只认
+                           // 晚绑定读，其余落到 emitVariantSlotAssign 直接盖写（实测 `[]`）。
+                           // 判据用既有的宽谓词 exprCanRaiseStmt（§11.174 第一百九十一刀）:
+                           // 树里只要有一枚调用或可能除零的算符就当可能 raise —— 宽一点只多
+                           // 一枚临时量，窄一点就是错的读数。
+                           || exprCanRaiseVariantStore(node.value.get()))) {
             const std::string gv107 = "_e" + std::to_string(stmtAbortSeq_++);
             const std::string tv107 = "_vs" + std::to_string(tempCounter_++);  // _av is taken by scalar temps (cgen_assign.cpp:32), so use a fresh prefix
             const bool owns107 = variantRhsOwnsValue(node.value.get(), value);
@@ -341,9 +350,90 @@
                 tgtDt = tgtDt.substr(2, tgtDt.size() - 3);
             }
             std::transform(tgtDt.begin(), tgtDt.end(), tgtDt.begin(), ::tolower);
-            if (knownDateVars_.count(tgtDt)
-                && inferExprType(*node.value) == Vb6Type::String) {
+            bool dateTarget183 = knownDateVars_.count(tgtDt) != 0;
+            // §11.183 (第二百刀): 数组元素形 —— `q(0) = "2021-03-04"` 的左值是
+            // `VB6_SA_AT(double, q, 0)`, 而名字表 knownDateVars_ 里只有裸名/字段,
+            // 于是整条 Date 腿不 firing ⇒ 裸 BSTR 赋给 double ⇒ cl C2440 (无 exe)。
+            // 按声明那张表 arrayElemTypes_ (与 §11.180/§11.181 同一份) 认出「Date
+            // 数组的一枚元素」。
+            //
+            // §11.184 (第二百零一刀): 上一刀只认一维单下标, 多维那形留着当欠账 ——
+            // `VB6_SA_ND_AT2/AT3/ATN(double, …)` 的左值同样是 double 槽, 秩不是这一问
+            // 的判据。真机 `.temp/k201p/p242.txt` (VB6Mini /make) 六条读数逐字: 静态
+            // 2D/3D 元素与 ReDim 出来的 2D 元素都答 44259/44687/45115 err=0, 非法文本
+            // 抛 13 且保住旧值。故这里按「秩 ≥ 1 且声明是 Date 数组」认, 不再按秩分叉
+            // (秩只影响 emitExpr 发哪个宏, 与本腿无关)。仍然只认裸标识符 callee ——
+            // 数组 UDT 成员那一形 (me->m.arr(i)) 没有现成的元素声明查询, 留债不着色。
+            if (!dateTarget183 && node.target
+                && node.target->kind == ASTNodeKind::IndexOrCallExpr) {
+                const auto& ic183 = static_cast<const IndexOrCallExpr&>(*node.target);
+                if (ic183.callee && !ic183.positional.empty()) {
+                    if (ic183.callee->kind == ASTNodeKind::IdentifierExpr) {
+                        auto it183 = arrayElemTypes_.find(Symbol::toLower(
+                            static_cast<const IdentifierExpr&>(*ic183.callee).name));
+                        if (it183 != arrayElemTypes_.end() && it183->second == Vb6Type::Date)
+                            dateTarget183 = true;
+                    } else if (ic183.callee->kind == ASTNodeKind::MemberAccessExpr
+                               || ic183.callee->kind == ASTNodeKind::WithMemberExpr) {
+                        // §11.187 (第二百零四刀): UDT 成员数组那一形 —— `u.dt(0) = "2021-03-04"`
+                        // 的左值是 VB6_SA_AT(double, u.dt, 0), 但 callee 是成员访问而非裸名,
+                        // 上一刀只认 IdentifierExpr ⇒ 仍然裸 BSTR 进 double ⇒ C2440 (真机
+                        // `.temp/k204p/p244.txt` 八条里 U1..U6 六处)。元素档不新开表: 问
+                        // inferUdtFieldVb6Type (与数组元素 Boolean=Boolean / Currency=Currency
+                        // 那两问同一份), 它同时告诉这格是不是数组本体。秩不参与判据 (同 §11.184)。
+                        bool isArr187 = false;
+                        if (inferUdtFieldVb6Type(ic183.callee.get(), &isArr187) == Vb6Type::Date
+                            && isArr187)
+                            dateTarget183 = true;
+                    }
+                }
+            }
+            if (dateTarget183 && inferExprType(*node.value) == Vb6Type::String) {
                 c_.emitLine(target + " = vb6_DateVal(" + value + ");");
+                return;
+            }
+            // §11.188 (第二百零五刀): 同一条 Date 腿、右值是 **Variant** 那一档。
+            // 真机 `.temp/k205p/p245.txt` 六条读数: 装文本日期答 44259 (err=0)、装数字答 45000、
+            // 装 "abc" 抛 13 并保住旧值、装 Date 答 44259、装 Empty 答 0、装 Null 抛 94 并保住旧值。
+            // 改前一律 `vb6_VariantToDouble(v)`（它只认数值档）: 文本 "2021-03-04" 被当数字
+            // 剥前缀答 **2021**、"abc" 与 Null 静默答 0 且 Err=0 —— 三条都是**错读数而不报错**。
+            // `vb6_CDate(vb6_VARIANT)` 正是这一档的既有唯一出口 (BSTR→vb6_DateVal、Null→94、
+            // Empty→0、Date/数值→数值), 不新写转换、也不动 RTL。
+            // 只认能**确知是 vb6_VARIANT 载体**的三种形: 裸标识符、裸名被调/下标
+            // (Variant 返回值函数在 C 侧就是 `vb6_FText()`，Variant 数组元素是
+            // `VB6_SA_AT(vb6_VARIANT, v, 0)`)，以及已经是 vb6_VARIANT 的表达式。
+            // 语义上还必须是 Variant —— 两条都满足才接 CDate，任一条不够都不猜。
+            // §11.189 (第二百零六刀): 第二形是这次补的 —— 真机 `.temp/k206p/p246.txt` 九条读数与
+            // 局部变量那一组**逐档相同** (44259 / 45000 / 13 保旧值 / 94 保旧值 / Empty→0)。
+            bool valueIsVariant188 = false;
+            if (dateTarget183 && node.value && inferExprType(*node.value) == Vb6Type::Variant) {
+                bool shapeOk188 = cExprIsVariantCarrier(value);
+                if (!shapeOk188 && node.value->kind == ASTNodeKind::IdentifierExpr) {
+                    std::string vid188 = static_cast<const IdentifierExpr&>(*node.value).name;
+                    std::transform(vid188.begin(), vid188.end(), vid188.begin(), ::tolower);
+                    shapeOk188 = knownVariantVars_.count(vid188) != 0;
+                } else if (!shapeOk188 && node.value->kind == ASTNodeKind::IndexOrCallExpr) {
+                    const auto& ic188 = static_cast<const IndexOrCallExpr&>(*node.value);
+                    if (ic188.callee && ic188.callee->kind == ASTNodeKind::IdentifierExpr) {
+                        std::string cn188 = static_cast<const IdentifierExpr&>(*ic188.callee).name;
+                        std::transform(cn188.begin(), cn188.end(), cn188.begin(), ::tolower);
+                        auto ae188 = arrayElemTypes_.find(cn188);
+                        if (knownVariantVars_.count(cn188) != 0) {
+                            shapeOk188 = true;                    // Variant 变量 / Variant 数组的元素
+                        } else if (ae188 != arrayElemTypes_.end()) {
+                            shapeOk188 = false;                   // 已知数组且元素档不是 Variant (如 Date 数组) ⇒ 不是载体
+                        } else {
+                            // 不是已知数组 ⇒ 这是函数调用。但返回 Variant 的**函数名**并不在
+                            // knownVariantVars_ 里 (那张表记的是返回槽), 所以这里只靠语义答的
+                            // Variant + 前面那条 inferExprType 门。真机实测: FText() → vb6_FText() 是 vb6_VARIANT。
+                            shapeOk188 = true;
+                        }
+                    }
+                }
+                valueIsVariant188 = shapeOk188;
+            }
+            if (dateTarget183 && valueIsVariant188) {
+                c_.emitLine(target + " = vb6_CDate(" + value + ");");
                 return;
             }
         }
@@ -464,6 +554,21 @@
             // 目标类型未知 (void*/对象等) → 不动, 维持原赋值路径.
         }
         if (valueIsVariant) {
+            // 账 #305 §11.139 (第一百五十七刀): **读口已经交回标量** 时不再拆箱。
+            //
+            // 撞见的形态 (`.temp/k158/p1`, 工程类 `Property Get V() As Variant`):
+            //     n = o.V   →   vb6_ChkLong(vb6_VariantToLong(vb6_ComGetIntProp(o, L"V")))
+            //     → **C2440**: int32_t 转不成 vb6_VARIANT (整份工程编不过)。
+            // 晚绑定读口是按**目标**档发的 (这里发了 IntProp, RTL 内已做
+            // VariantChangeType + VarClear); 而这一支是按**声明**档 (属性声明是 Variant)
+            // 又套一层拆箱 —— 那一层的入参要的是 vb6_VARIANT。
+            // 判据只看**已经发出来的那一段文本** (与 §11.137 同一条纪律: 信发生过的事,
+            // 不信对它的描述), 且只认型别已经够用的三种数值档:
+            // 能走到这里的以前一律是 C2440, 故对今天能编译的赋值零影响。
+            if (isScalarComReadText(value)) {
+                c_.emitLine(target + " = " + value + ";");
+                return;
+            }
             // C30-11 第七十六刀 (§B224): Null 落到 Boolean / Double 目标时按 VB6 口径
             // 「报 94 且目标不变」(真机 NullExtProbe: A2 `d` 仍 1.5 / err=94, A4 `b` 仍 True /
             // err=94)。以前发 `target = vb6_VariantToLong/VariantToDouble(...)`，raise 之后
@@ -711,6 +816,18 @@
                     tgtDbl75 = (knownDoubleVars_.count(t75) != 0);
                 }
                 if (tgtDbl75) {
+                    // 账 #305 §11.140 (第一百五十八刀): 右值已经是**裸 double** 时不再走 BSTR 那一支。
+                    //
+                    // 撞见的形态 (`.temp/k159/p1`, `Property Get S() As String` = "101"):
+                    //     d = o.S  →  vb6_Dbl_AssignFromBSTR(&d, vb6_ComGetDoubleProp(o, L"S"))
+                    //     → **C2440**: double 转不成 BSTR。
+                    // 两支各说一套: 读口按**目标**档 (Double) 发 DoubleProp，而这一支按**声明**档
+                    // (String) 把值当 BSTR 准备去折。与 §11.139 同一条纪律: 判据只认已经发出来的
+                    // 那一段文本（真实类型），不信"它应该是什么"。
+                    if (isScalarComReadText(value)) {
+                        c_.emitLine(target + " = " + value + ";");
+                        return;
+                    }
                     c_.emitLine("vb6_Dbl_AssignFromBSTR(&" + target + ", " + value + ");");
                     return;
                 }

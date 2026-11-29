@@ -560,11 +560,15 @@ BSTR vb6_StrBool(int16_t x) {
 // ============================================================
 
 BSTR vb6_Replace(BSTR expr, BSTR find, BSTR rep, int32_t start, int32_t count, int32_t compare) {
-    if (!expr || !find) return expr ? vb6_BSTR_FromStr(expr) : vb6_BSTR_Empty();
+    // §11.238: 原样返回这条路必须走按长度复制的 vb6_BSTR_FromBSTR。
+    // vb6_BSTR_FromStr 是 SysAllocString 语义 —— 在内嵌 NUL 处截断,
+    // 于是 `Replace("a" & Chr$(0) & "B", "b", "X", 1, -1, 0)` (二进制档没命中)
+    // 真机给 "a\0B" (Len=3), 这边只给 "a" (Len=1)。
+    if (!expr || !find) return expr ? vb6_BSTR_FromBSTR(expr) : vb6_BSTR_Empty();
     int32_t exprLen = vb6_BSTR_Len(expr);
     int32_t findLen = vb6_BSTR_Len(find);
     int32_t repLen = rep ? vb6_BSTR_Len(rep) : 0;
-    if (findLen == 0 || exprLen == 0) return vb6_BSTR_FromStr(expr);
+    if (findLen == 0 || exprLen == 0) return vb6_BSTR_FromBSTR(expr);
 
     if (start < 1) start = 1;
     if (start > exprLen) return vb6_BSTR_Empty();   // VB6: start 超出长度 -> 空串
@@ -581,7 +585,7 @@ BSTR vb6_Replace(BSTR expr, BSTR find, BSTR rep, int32_t start, int32_t count, i
         matches++;
         pos = found + findLen;
     }
-    if (matches == 0) return vb6_BSTR_FromStr(expr);
+    if (matches == 0) return vb6_BSTR_FromBSTR(expr);
 
     // Fix 195: 结果必须按 BSTR 的既有约定构造 —— 长度前缀是**字节数**且由 OLE
     // 分配器管理。原实现无条件 malloc + 写字符数, 在 Windows 上撞两个坑:
@@ -701,21 +705,56 @@ BSTR vb6_Tab(int32_t column) {
 // `StrComp(a,b,vbTextCompare)=0` 会给出不同答案)。CompareStringW 才是 VB6 用的
 // 区域性语言序; 非 Windows / API 失败退到逐字符大小写折叠 (不引 _wcsicmp,
 // 那是不带 C 标准的 MSVC 扩展, 会让非 Win 目标编不过)。
+// §11.234 (第二百五十二刀): 文本档的同一族口径 —— 真机 (.temp/k234p/P368+P369, 29 格)
+// 与 Binary 档**不同**:
+//   T3 `"a" = "a" & Chr$(0)` **True**   (文本档把 NUL **剔掉**再比, 不是当普通字符)
+//   U6 `"ab" = "a" & Chr$(0) & "b"` True   (中段 NUL 也不挡)
+//   U5 `"ab" = "a" & Chr$(0)` False        (剔完长度不同)
+//   U2/U7 `z = ""` / `"" = z & z` False、U8/U9 StrComp = -1/+1
+//        ⇒ 一侧长度 0 而另一侧非 0 一律"不等且空的小", 连剔 NUL 之后相等也不认
+//   T2/T6 `"a" = "a "` False / `"a" < "a "` True  (空格不补)
+static int vb6_TextCmpSpan(const wchar_t* a, int32_t la, const wchar_t* b, int32_t lb) {
+#ifdef _WIN32
+    int r = CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE,
+                           (LPCWCH)a, (int)la, (LPCWCH)b, (int)lb);
+    if (r >= 1) return (int)r - 2;   // 1=小于 2=相等 3=大于 → -1/0/1
+#endif
+    int32_t n = la < lb ? la : lb;
+    for (int32_t i = 0; i < n; i++) {
+        wchar_t ca = (wchar_t)towlower(a[i]), cb = (wchar_t)towlower(b[i]);
+        if (ca != cb) return (ca < cb) ? -1 : 1;
+    }
+    if (la == lb) return 0;
+    return la < lb ? -1 : 1;
+}
+
 int vb6_TextCmp(const wchar_t* a, const wchar_t* b) {
     if (!a) a = L"";
     if (!b) b = L"";
-#ifdef _WIN32
-    int r = CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE,
-                           (LPCWCH)a, -1, (LPCWCH)b, -1);
-    if (r == 1) return -1;
-    if (r >= 2) return (int)r - 2;   // 2=相等 3=大于 → 0/1
-#endif
-    for (;;) {
-        wchar_t ca = (wchar_t)towlower(*a), cb = (wchar_t)towlower(*b);
-        if (ca != cb) return (ca < cb) ? -1 : 1;
-        if (ca == L'\0') return 0;
-        a++; b++;
+    int32_t la = vb6_BSTR_Len((BSTR)a);
+    int32_t lb = vb6_BSTR_Len((BSTR)b);
+    // 空 vs 非空: 先判, 且不看内容 (真机 U2 `Chr$(0) = ""` False / U7 `"" = Chr$(0) & Chr$(0)`
+    // False —— 若只按"剔 NUL 后比", 这两格会错成相等)。
+    if (la == 0 || lb == 0) {
+        if (la == lb) return 0;
+        return la == 0 ? -1 : 1;
     }
+    int hasNulA = wmemchr(a, L'\0', (size_t)la) != NULL;
+    int hasNulB = wmemchr(b, L'\0', (size_t)lb) != NULL;
+    if (!hasNulA && !hasNulB) return vb6_TextCmpSpan(a, la, b, lb);
+    // 文本档剔掉所有内嵌 NUL 再比 (CompareStringW 要连续缓冲, 只能落临时缓冲; 有 NUL 才走)。
+    wchar_t* sa = (wchar_t*)malloc(((size_t)la + 1) * sizeof(wchar_t));
+    wchar_t* sb = (wchar_t*)malloc(((size_t)lb + 1) * sizeof(wchar_t));
+    if (!sa || !sb) {
+        free(sa); free(sb);
+        return vb6_TextCmpSpan(a, la, b, lb);
+    }
+    int32_t ka = 0, kb = 0;
+    for (int32_t i = 0; i < la; i++) if (a[i] != L'\0') sa[ka++] = a[i];
+    for (int32_t i = 0; i < lb; i++) if (b[i] != L'\0') sb[kb++] = b[i];
+    int r = vb6_TextCmpSpan(sa, ka, sb, kb);
+    free(sa); free(sb);
+    return r;
 }
 
 int32_t vb6_StrComp(BSTR s1, BSTR s2, int32_t compare) {
@@ -791,69 +830,125 @@ BSTR vb6_UCase_str(BSTR s) { return vb6_UCase(s); }
 // <vbeclipse>: mode != 0 ⇒ 文本形 (Option Compare Text / vbTextCompare 同口径):
 // 逐字符比较与字符区间都按大小写折叠取。旧实现只有二进制一形, 于是
 // "abc" Like "[A-Z]*" 在 Option Compare Text 模块里 VB6 答 True 而 C3 答 False。
-static int likeMatch(const wchar_t* src, const wchar_t* pat, int mode) {
-    wchar_t sc;
-    while (*pat) {
-        if (*pat == L'*') {
-            while (*pat == L'*') pat++;
-            if (*pat == L'\0') return 1;
-            while (*src) {
-                if (likeMatch(src, pat, mode)) return 1;
-                src++;
+// §11.235 (第二百五十三刀): 源串与模式都按**真实长度**走 —— 内嵌 NUL 是普通字符,
+// 不是串尾。真机读数 (.temp/k235p/P370 V9 / P371 W1..W12):
+//   `("a" & Chr$(0)) Like "a?"` True    `("a" & Chr$(0) & "b") Like "a?b"` True
+//   `("a" & Chr$(0)) Like "a"` False    `("a" & Chr$(0)) Like "a" & Chr$(0)` True
+//   `Chr$(0) Like "?"` True             `Chr$(0) & "5" Like "#5"` False
+// 旧实现逐指针扫到 L'\0' 为止 ⇒ `?` 在 NUL 处答不匹配, 模式里的 NUL 直接当结束。
+static int likeMatchSpan(const wchar_t* src, int32_t sn, const wchar_t* pat, int32_t pn,
+                         int mode) {
+    int32_t si = 0, pi = 0;
+    while (pi < pn) {
+        wchar_t pc = pat[pi];
+        if (pc == L'*') {
+            while (pi < pn && pat[pi] == L'*') pi++;
+            if (pi >= pn) return 1;
+            for (int32_t k = si; k <= sn; k++) {
+                if (likeMatchSpan(src + k, sn - k, pat + pi, pn - pi, mode)) return 1;
             }
-            return likeMatch(src, pat, mode);
+            return 0;
         }
-        else if (*pat == L'?') {
-            if (*src == L'\0') return 0;
-            src++; pat++;
+        if (pc == L'?') {
+            if (si >= sn) return 0;
+            si++; pi++; continue;
         }
-        else if (*pat == L'#') {
-            if (*src == L'\0') return 0;
-            if (*src < L'0' || *src > L'9') return 0;
-            src++; pat++;
+        if (pc == L'#') {
+            if (si >= sn) return 0;
+            if (src[si] < L'0' || src[si] > L'9') return 0;
+            si++; pi++; continue;
         }
-        else if (*pat == L'[') {
-            pat++;
+        if (pc == L'[') {
+            pi++;
             int negate = 0;
-            if (*pat == L'!') { negate = 1; pat++; }
-            int match = 0;
-            if (*src == L'\0') return 0;
-            sc = mode ? (wchar_t)towlower(*src) : *src;
-            while (*pat && *pat != L']') {
-                if (pat[1] == L'-' && pat[2] && pat[2] != L']') {
-                    wchar_t lo = *pat, hi = pat[2];
-                    if (mode) { lo = (wchar_t)towlower(lo); hi = (wchar_t)towlower(hi); }
-                    if (sc >= lo && sc <= hi) match = 1;
-                    pat += 3;
-                } else {
-                    wchar_t pc = mode ? (wchar_t)towlower(*pat) : *pat;
-                    if (sc == pc) match = 1;
-                    pat++;
+            if (pi < pn && pat[pi] == L'!') { negate = 1; pi++; }
+            int hit = 0, members = 0, closed = 0, badRange = 0;
+            int have = (si < sn);
+            wchar_t sc = have ? (mode ? (wchar_t)towlower(src[si]) : src[si]) : L'\0';
+            // §11.241: `]` 的两种身份由紧跟其后的字符决定（真机 P385/P386/P387）：
+            //   `[]]` / `[!]]` —— `]` 是字面成员，第二个 `]` 才收组（`("]" Like "[]]")` = True）；
+            //   `[]` / `[]a]` / `[]-a]` —— 空组，**零宽**（§11.242：`("" Like "[]")` = True、
+            //   `("ab" Like "a[]b")` = True；取反的空组 `[!]` 谁也不匹配）。
+            // 其余位置里的 `]` 一律是收组符（`[a]]` 的 `]` 属于收组后的字面符）。
+            if (pi + 1 < pn && pat[pi] == L']' && pat[pi + 1] == L']') {
+                if (have && sc == L']') hit = 1;
+                pi += 2;
+                members = 1;
+                closed = 1;
+            } else {
+                while (pi < pn && pat[pi] != L']') {
+                    if (pi + 2 < pn && pat[pi + 1] == L'-' && pat[pi + 2] != L']') {
+                        wchar_t lo = pat[pi], hi = pat[pi + 2];
+                        if (mode) { lo = (wchar_t)towlower(lo); hi = (wchar_t)towlower(hi); }
+                        // §11.242: 反向区间在真机上是 Err 93 (Invalid pattern string)，不是"恒假"
+                        // （P388 F1..F4 / P391 V8 / P392 W3/W4）。抛点在**组被求值**时，输入已尽
+                        // 或前面的字面量先失配时不抛（P391 V1/V2）。
+                        if (lo > hi) badRange = 1;
+                        if (have && sc >= lo && sc <= hi) hit = 1;
+                        pi += 3;
+                    } else {
+                        wchar_t pcc = mode ? (wchar_t)towlower(pat[pi]) : pat[pi];
+                        if (have && sc == pcc) hit = 1;
+                        pi++;
+                    }
+                    members = 1;
+                }
+                if (pi < pn && pat[pi] == L']') { closed = 1; pi++; }
+            }
+            if (!members) {
+                if (closed) {
+                    if (negate) return 0;   // `[!]`：空组取反谁也不匹配（P391 V4/V5、P392 W5）
+                    continue;               // `[]`：零宽成功（P390 E1/E4/E5/E9/E10、P392 W1）
                 }
             }
-            if (*pat == L']') pat++;
-            if (negate) match = !match;
-            if (!match) return 0;
-            src++;
+            if (si >= sn) return 0;         // 组要吃一个字符而输入已尽 ⇒ 不匹配，且不抛错
+            if (!closed) {
+                // §11.242: 未闭合组是 Err 93（`"[abc"` / `"[a-c"` / `"[!"`），但取反组在
+                // **已命中**时先答不匹配（`("a" Like "[!abc")` = False，P389 G5/U2/U9）。
+                if (negate && hit) return 0;
+                vb6_RaiseError(93, vb6_BSTR_FromStr(L"Invalid pattern string"));
+                return 0;   /* 不可达: 有帧时 longjmp, 无帧时 ExitProcess */
+            }
+            if (badRange) {
+                vb6_RaiseError(93, vb6_BSTR_FromStr(L"Invalid pattern string"));
+                return 0;   /* 不可达: 有帧时 longjmp, 无帧时 ExitProcess */
+            }
+            if (negate) hit = !hit;
+            if (!hit) return 0;
+            si++;
+            continue;
         }
-        else {
-            wchar_t pc = mode ? (wchar_t)towlower(*pat) : *pat;
-            wchar_t cc = mode ? (wchar_t)towlower(*src) : *src;
-            if (cc != pc) return 0;
-            src++; pat++;
+        if (si >= sn) return 0;
+        {
+            wchar_t pcc = mode ? (wchar_t)towlower(pc) : pc;
+            wchar_t cc = mode ? (wchar_t)towlower(src[si]) : src[si];
+            if (cc != pcc) return 0;
         }
+        si++; pi++;
     }
-    return (*src == L'\0');
+    return si >= sn;
 }
 
 int16_t vb6_LikeC(BSTR source, BSTR pattern, int32_t mode) {
     const wchar_t* s = source ? source : L"";
     const wchar_t* p = pattern ? pattern : L"";
-    return likeMatch(s, p, mode ? 1 : 0) ? -1 : 0;
+    int32_t sn = source ? vb6_BSTR_Len(source) : 0;
+    int32_t pn = pattern ? vb6_BSTR_Len(pattern) : 0;
+    return likeMatchSpan(s, sn, p, pn, mode ? 1 : 0) ? -1 : 0;
 }
 
 int16_t vb6_Like(BSTR source, BSTR pattern) {
     return vb6_LikeC(source, pattern, 0);
+}
+
+// §11.236: 带所有权的入口 —— ownSrc/ownPat 为真时比完收回对应那枚临时串。
+// 只为「非字符串操作数」发 (发码侧 wrapToBSTR 现造的 CStr 临时值)；两侧都是常量/变量时
+// 仍走 vb6_Like / vb6_LikeC，发码形状不变。
+int16_t vb6_LikeX(BSTR source, BSTR pattern, int32_t mode, int32_t ownSrc, int32_t ownPat) {
+    int16_t r = vb6_LikeC(source, pattern, mode);
+    if (ownSrc) vb6_BSTR_Free(source);
+    if (ownPat) vb6_BSTR_Free(pattern);
+    return r;
 }
 
 // ============================================================

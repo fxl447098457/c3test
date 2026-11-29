@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 // vb6rtl_array.h - SAFEARRAY（一维 / 多维）与错误状态栈
 // 由 vb6rtl.h 伞头 include；生成代码不要直接 include 本文件
 #include "vb6rtl_base.h"
@@ -31,6 +31,7 @@ typedef enum vb6_safearray_elemtype {
     vb6_sa_ptr   = 9,   // void* (对象引用)
     vb6_sa_currency = 10, // int64_t (VB6 Currency: value*10000)
     vb6_sa_udt    = 11,   // UDT (elemSize set externally)
+    vb6_sa_date   = 12,   // double (OLE 日期序列号) —— 与 vb6_sa_double 同宽同布局, 只差标签
 } vb6_safearray_elemtype;
 
 // 一维数组描述符 (VB6绝大多数用例是一维)
@@ -72,7 +73,17 @@ typedef struct vb6_SafeArray1D {
 // 1D 描述符的 fFeatures 标记。真实 SAFEARRAY 的 fFeatures 是 FADF_* 位集，这里借它
 // 放一枚 C3 标记：既让 `vb6_SaIs1D` 能把 1D 描述符与 `vb6_SafeArrayND`
 // (首字段 dimCount = 2..16，offset 2 恒 0) 区分开，又让 `.fFeatures` 保持非零。
+/* 账 §11.179 (第一百九十六刀): 这一槽现在有**两个**值, 都表示「这是 C3 的 1D 描述符」,
+   差异只在谁负责销毁 ——
+     VB6_SA1D_FFEATURES        借用档: 描述符另有主人 (静态数组的载体、control array、COM 归化那一枚),
+                               Variant 只是替人拿着, 清空时**不许** free。
+     VB6_SA1D_FFEATURES_OWNED  私有副本: `v = <数组>` 装箱时由 vb6_SaClone1D 造出来, 所有权在
+                               那枚 Variant 手里, vb6_VariantClear/覆盖时随它一起销毁。
+   真机 (P230) 的每一档都答「副本」: 写槽不影响源 (M1 slot=99/src=11), 写源不影响槽
+   (M2 src=55/slot=11), Variant→Variant 各自独立 (M3 r1=11/r2=77), 源被 ReDim 后槽的
+   界与值都留在旧的那一份 (M6 src_ub=9/slot_ub=2/slot0=11)。共用一枚描述符就一条都做不到。 */
 #define VB6_SA1D_FFEATURES 0xA1D1u
+#define VB6_SA1D_FFEATURES_OWNED 0xA1D2u
 
 // ⚠ 注意 offset 8 的 `elemType` 占的是 SAFEARRAY.cLocks 的位置。oleaut32 的
 // SafeArrayLock/Unlock 会把 cLocks 当计数器加减 —— 对 C3 描述符调用它就会篡改
@@ -106,11 +117,28 @@ static inline void vb6_Sa1DInit(vb6_SafeArray1D* arr) {
     arr->fFeatures = (uint16_t)VB6_SA1D_FFEATURES;
 }
 
+/* 这两枚标记是不是「我们自己的描述符」？ —— 判「真 SAFEARRAY」的地方不许再跟某一个
+   具体值比, 否则私有副本会被当成外来 SAFEARRAY (见 vb6rtl_com.c 的 vb6_SaSlotIsRealSafeArray)。 */
+static inline int vb6_SaFfIsOurs(uint16_t ff) {
+    return ff == (uint16_t)VB6_SA1D_FFEATURES || ff == (uint16_t)VB6_SA1D_FFEATURES_OWNED;
+}
+
 // 这是不是 C3 的 1D 描述符？(ND 描述符首 WORD 是 dimCount = 2..16，offset 2 恒 0)
 static inline int vb6_SaIs1D(const void* p) {
     const vb6_SafeArray1D* a = (const vb6_SafeArray1D*)p;
-    return a != NULL && a->cDims == 1 && a->fFeatures == (uint16_t)VB6_SA1D_FFEATURES;
+    return a != NULL && a->cDims == 1 && vb6_SaFfIsOurs(a->fFeatures);
 }
+
+// 这一枚 1D 描述符是不是「谁都不欠」的私有副本 (Variant 装箱时造的, 销毁权在持有者手里)？
+static inline int vb6_SaIs1DOwned(const void* p) {
+    const vb6_SafeArray1D* a = (const vb6_SafeArray1D*)p;
+    return a != NULL && a->cDims == 1 && a->fFeatures == (uint16_t)VB6_SA1D_FFEATURES_OWNED;
+}
+
+/* 1D 描述符的**深副本** (第一百九十六刀): 新描述符 + 新数据块 + 逐元素独立所有权
+   (BSTR 另分配一只; Variant 元素走 vb6_VariantCopy)。新的那一枚带 OWNED 标记,
+   由持有者销毁。源为 NULL 时答 NULL。 */
+vb6_SafeArray1D* vb6_SaClone1D(const vb6_SafeArray1D* src);
 
 // P14.2.3: 字符串数组函数
 vb6_SafeArray1D* vb6_Split(BSTR expr, BSTR delimiter, int32_t limit, int32_t compare);
@@ -119,6 +147,13 @@ BSTR vb6_Join(vb6_SafeArray1D* arr, BSTR delimiter);
 // 创建一维静态数组
 vb6_SafeArray1D* vb6_SafeArrayCreate1D(vb6_safearray_elemtype elemType,
     int32_t lBound, int32_t uBound);
+
+// §11.232 (第二百五十刀): 定长串数组 (`Dim a(1 To 2) As String * N`) 的创建。
+// 元素存储仍是 BSTR 槽 (与模块级 `Private g As String * N` 同一模型), 但**出厂值**要按
+// 定长串的口径给: N 个 NUL, 不是空串 —— 真机 .temp/k233p/P363 C1 未赋值元素读出
+// `Len=5 / Asc=0 / VarType=8`, C2 `a(1) = ""` 为 False (NUL 补位不等于空格补位)。
+// 赋值站的收口 (短补空格/长截右) 在发码侧, 这里只负责初值就位。
+vb6_SafeArray1D* vb6_SafeArrayCreate1D_FixedStr(int32_t lBound, int32_t uBound, int32_t n);
 
 // 创建一维动态数组 (ReDim)
 vb6_SafeArray1D* vb6_SafeArrayReDim1D(vb6_safearray_elemtype elemType,
@@ -247,6 +282,9 @@ typedef struct vb6_SafeArrayND {
 
 vb6_SafeArrayND* vb6_SafeArrayCreateND(vb6_safearray_elemtype elemType,
     int32_t dimCount, vb6_SafeArrayBound bounds[]);
+// §11.232: 多维定长串数组的创建 (元素初值 = N 个 NUL)。声明位置必须在 vb6_SafeArrayBound /
+// vb6_SafeArrayND 的 typedef 之后 —— 放到上面 1D 那一批会 C2081 (形参里的名字不合法)。
+vb6_SafeArrayND* vb6_SafeArrayCreateND_FixedStr(int32_t dimCount, vb6_SafeArrayBound bounds[], int32_t n);
 void vb6_SafeArrayDestroyND(vb6_SafeArrayND* arr);
 // 账 #305 §B218 (甲) 腿⑤ 第五格 (第一百四十九刀): 上面 1D 那位 vb6_SA_ReleaseElements 的**多维兄弟** ——
 // 元素是本工程类裸实例 (vb6_sa_ptr) 的 ND 载体在销毁前逐枚交回。步进口径与 vb6_SafeArrayDestroyND 里
@@ -450,6 +488,22 @@ int32_t vb6_ErrLastDllError(void);
 void vb6_ErrSetLastDllError(int32_t code);
 void vb6_ErrRaise(int32_t errNum, BSTR source, BSTR description);
 void vb6_ErrRaiseNumber(int32_t errNum);
+// §11.217 (第二百三十四刀): Err.Source 的运行期真值 = 工程名（.vbp 的 Name=）。
+// 生成的入口点在 vb6_Init 之后播种；单文件编译不播种 ⇒ 旧口径（空串）。
+void vb6_SetErrSourceSeed(const wchar_t* name);
+int vb6_ErrSourceIsInternal(BSTR src);
+BSTR vb6_ErrDefaultDescription(int32_t errNum);
+BSTR vb6_ErrorFunc(int32_t n);   // §11.223: `Error(n)` 函数面（与默认表同一位主人，但号门与负号规则不同）
+// §11.218 (第二百三十五刀): `Err.Source = v` / `Err.Description = v` 的写面（只动那一格，
+// `Err.Number` 不动；存一份真 BSTR）。
+void vb6_ErrSetSource(BSTR value);
+void vb6_ErrSetDescription(BSTR value);
+// §11.219 (第二百三十六刀): HelpFile / HelpContext 的读写两面 + 五参 Raise。
+BSTR vb6_ErrHelpFile(void);
+int32_t vb6_ErrHelpContext(void);
+void vb6_ErrSetHelpFile(BSTR value);
+void vb6_ErrSetHelpContext(int32_t value);
+void vb6_ErrRaiseEx(int32_t errNum, BSTR source, BSTR description, BSTR helpFile, int32_t helpContext);
 // C30-11 第七十九刀 (§B227): 错误序号 —— 每次 vb6_ErrRaise 自增。赋值站用它判
 // 断「本语句里 raise 过吗」：变了就不写目标（VB6 的语句级中止）。
 int32_t vb6_ErrSerial(void);

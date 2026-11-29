@@ -47,8 +47,60 @@ void CCodeGen::visit(SelectCaseStmt& node) {
     Vb6Type testType = inferExprType(*node.testExpr);
     bool isStringSelect = TypeSystem::isString(testType);
     bool isFloatSelect = TypeSystem::isFloat(testType);
+    // §11.190 (第二百零七刀): Date 主语的 Select Case —— 承载档必须是 **double**。
+    // 改前落 int32_t 档 (`double d` 被截成 36xxx), 再把标签当 BSTR 去 `==`:
+    // 真机 Y6 (`Select Case d: Case "2021-03-04"`) 真值 1, 改前答 0 (既截断又比错类型)。
+    // 标签是串时按同一条口径折成日期序列 (vb6_DateVal, 与 binary 比较那腿同一枚入口)。
+    // §11.195 (第二百一十二刀): 主语是 **Date 数组元素 / UDT 成员** 时 inferExprType 答
+    // Variant ⇒ 旧判据把它当 Variant 主语, 标签全是串时又被拉去串承载, 发成
+    // `BSTR _vb6_select = VB6_SA_AT(double, q, 0);` (真机 P259 实测一条 C2440)。
+    // 判据与 binary 比较那腿同形: 先问语义类型, 再补「裸名数组」与「UDT 成员」两形。
+    bool isDateSelect = (testType == Vb6Type::Date);
+    if (!isDateSelect && node.testExpr) {
+        Expr* subj195 = node.testExpr.get();
+        if (subj195->kind == ASTNodeKind::IndexOrCallExpr) {
+            const auto& ic195 = static_cast<const IndexOrCallExpr&>(*subj195);
+            if (ic195.callee && ic195.callee->kind == ASTNodeKind::IdentifierExpr) {
+                auto it195 = arrayElemTypes_.find(Symbol::toLower(
+                    static_cast<const IdentifierExpr&>(*ic195.callee).name));
+                isDateSelect = (it195 != arrayElemTypes_.end() && it195->second == Vb6Type::Date);
+            } else if (ic195.callee
+                       && (ic195.callee->kind == ASTNodeKind::MemberAccessExpr
+                           || ic195.callee->kind == ASTNodeKind::WithMemberExpr)) {
+                bool isArr195 = false;
+                isDateSelect = inferUdtFieldVb6Type(ic195.callee.get(), &isArr195) == Vb6Type::Date
+                               && isArr195;
+            }
+        } else if (subj195->kind == ASTNodeKind::MemberAccessExpr
+                   || subj195->kind == ASTNodeKind::WithMemberExpr) {
+            bool isArr195 = false;
+            isDateSelect = inferUdtFieldVb6Type(subj195, &isArr195) == Vb6Type::Date && !isArr195;
+        }
+    }
 
-    // 账 #305 第311刀「实施」= 主语静态答 **Variant** 时，承载档改由 Case 标签回答。
+    // §11.196 (第二百一十三刀): VB6 的 `Now` / `Date` / `Time` / `DateSerial` / `DateValue` /
+    // `TimeValue` / `DateAdd` / `DateDiff` / `DatePart` / `TimeSerial` 返回值是 **Variant (Date)**,
+    // 不是 Date —— 真机 P262 的两格只有「按 Variant 比」才答得对：
+    //   H1 `Select Case DateSerial(2021,3,4): Case "2021-03-04"` ⇒ **不命中** (按文本比),
+    //   H4 `Select Case Now: Case CStr(Now)` ⇒ **命中** (文本相等; 带时刻的串解不成日期)。
+    // 只在本站点降成 Variant：形状仍走 §11.191 那枚 wrapVariantValue (VT_DATE 装箱),
+    // `inferExprType` 与其它站的答案一个字节都不动。
+    bool dateBuiltinSubj196 = false;
+    if (node.testExpr && node.testExpr->kind == ASTNodeKind::IndexOrCallExpr) {
+        const auto& ic196 = static_cast<const IndexOrCallExpr&>(*node.testExpr);
+        if (ic196.callee && ic196.callee->kind == ASTNodeKind::IdentifierExpr) {
+            const std::string n196 = Symbol::toLower(
+                static_cast<const IdentifierExpr&>(*ic196.callee).name);
+            static const char* kVariantDate196[] = {
+                "now", "date", "time", "dateserial", "datevalue", "timevalue",
+                "dateadd", "datediff", "datepart", "timeserial"};
+            for (const char* cand196 : kVariantDate196) {
+                if (n196 == cand196) { dateBuiltinSubj196 = true; break; }
+            }
+        }
+    }
+    if (dateBuiltinSubj196) { testType = Vb6Type::Variant; isDateSelect = false; }
+
     // VB6 对 Variant 主语的 Select Case 是按 Case 项的类型逐项做 VarCmp；我方以前只问
     // inferExprType 一档 ⇒ 答 Variant 就落 int32_t 档 + vb6_VariantToLong 解包，而标签
     // 是串 ⇒ 发成 `int32_t == vb6_BSTR_FromStr(L"…")`（C 模式只警告不报红），**每一档都
@@ -57,7 +109,22 @@ void CCodeGen::visit(SelectCaseStmt& node) {
     // SysListView32 隐身、ListBox 上位，实测只弹了一句 "clicked button 5"、零枚窗口翻转。
     bool slotLabel = false;
     const SelectCaseLabelClass labelClass = selectCaseLabelClass(node, &slotLabel);
-    if (!isStringSelect && !isFloatSelect && testType == Vb6Type::Variant
+    // §11.192 (第二百零九刀): 标签里有 **Date 形**（日期字面量 / Date 变量 / Date 数组元素）时,
+    // 主语是槽的话必须走整枚槽那条链 —— 真机 P250 的 A7/A8 读数是「文本日期命中、Null 不命中
+    // 且不报错」, 这正好是 §11.191 给 vb6_VarCmp* 定下的口径（VT_DATE 与文本静默解析、
+    // VT_NULL 无序）；而旧的 int32_t + vb6_VariantToLong 两格都错（A7 答 0、A8 抛 94 误命中）。
+    bool dateLabelPresent = false;
+    for (auto& cc : node.cases) {
+        for (auto& v190 : cc->values) {
+            Expr* e190 = v190.value.get();
+            if (e190 && inferExprType(*e190) == Vb6Type::Date) { dateLabelPresent = true; break; }
+            Expr* t190 = v190.toValue.get();
+            if (t190 && inferExprType(*t190) == Vb6Type::Date) { dateLabelPresent = true; break; }
+        }
+        if (dateLabelPresent) break;
+    }
+    if (!isStringSelect && !isFloatSelect && !isDateSelect && !dateBuiltinSubj196
+        && testType == Vb6Type::Variant
         && labelClass == SelectCaseLabelClass::AllString) {
         isStringSelect = true;
     }
@@ -74,8 +141,9 @@ void CCodeGen::visit(SelectCaseStmt& node) {
     // 只放开「主语**真是**槽」这一形（下面 testIsVariant 那一道闸），类型化 getter
     // （inferExprType 答 Variant 而 C 侧是 int32_t 的那档）仍走 ToLong。
     const bool wantVariantCarrier = !isStringSelect && !isFloatSelect
-        && (slotLabel
-            || (testType == Vb6Type::Variant && labelClass == SelectCaseLabelClass::Mixed));
+        && (slotLabel || dateBuiltinSubj196
+            || (testType == Vb6Type::Variant
+                && (labelClass == SelectCaseLabelClass::Mixed || dateLabelPresent)));
 
     emitExpr(*node.testExpr);
     if (isComMarker_) {
@@ -122,11 +190,13 @@ void CCodeGen::visit(SelectCaseStmt& node) {
     // 不满足 testIsVariant ⇒ 退回 ToLong，与第311刀以前的行为一致。
     // 第324刀放宽一处：槽标签那一档不要求主语是槽 —— 主语不是槽就**装箱**（下面那处
     // wrapVariantValue 唯一出口），因为要迁就的是标签的档，不是主语的档。
-    const bool isVariantSelect = wantVariantCarrier && (testIsVariant || slotLabel);
+    const bool isVariantSelect = wantVariantCarrier && (testIsVariant || slotLabel || dateBuiltinSubj196);
 
     // 根据测试表达式类型选择临时变量类型
     std::string tempType;
-    if (isStringSelect) {
+    if (isDateSelect) {
+        tempType = "double";
+    } else if (isStringSelect) {
         tempType = "BSTR";
     } else if (isFloatSelect) {
         // Fix 136: Single 测试必须按 **float** 承载并参与 Case 比较。
@@ -146,7 +216,12 @@ void CCodeGen::visit(SelectCaseStmt& node) {
     bool subjectBoxOwned = false;
     {
         std::string initExpr = testVar;
-        if (isVariantSelect && !testIsVariant) {
+        if (isDateSelect) {
+            // §11.192 (第二百零九刀): Date 承载档优先于“整枚槽”那一档。标签是 Variant 时
+            // `isVariantSelect` 也会为真 (slotLabel), 但主语 Date 的 tempType 是 double ——
+            // 再走 wrapVariantValue 就发成 `double x = vb6_VariantDate(d);` (真机 P250 实测 6 条 C2440)。
+            initExpr = testIsVariant ? ("vb6_CDate(" + testVar + ")") : testVar;
+        } else if (isVariantSelect && !testIsVariant) {
             // 第324刀：主语不是槽而标签是槽 ⇒ 把主语装箱成整枚槽（唯一那处 wrapVariantValue，
             // 与标签同一个打包器）。它说 owns 的（现造的调用 / 对象档取了引用）要在链尾收，
             // 说 borrowed 的（裸变量别名）一个都不许清 —— 同 §B164 那条主人。
@@ -157,6 +232,9 @@ void CCodeGen::visit(SelectCaseStmt& node) {
         } else if (testIsVariant && !isStringSelect && !isFloatSelect) {
             // int32_t temp = Variant → vb6_VariantToLong(Variant)
             initExpr = "vb6_VariantToLong(" + testVar + ")";
+        } else if (testIsVariant && isDateSelect) {
+            // §11.190: 槽主语进 Date 承载 —— 走 CDate 那一档 (文本按日期解析、Null 抛 94)
+            initExpr = "vb6_CDate(" + testVar + ")";
         } else if (testIsVariant && isStringSelect) {
             // BSTR temp = Variant → vb6_VariantToString(Variant)
             initExpr = "vb6_VariantToString(" + testVar + ")";
@@ -173,7 +251,7 @@ void CCodeGen::visit(SelectCaseStmt& node) {
     // 形状：Case Is op x → VarCmp<Op>(&subj, &x)；Case a To b → VarCmpGe(&subj,&a) &&
     // VarCmpLe(&subj,&b)；精确 → VarCmpEq(&subj,&x)。标签临时量必须提到 if 链**之前**声明，
     // 否则第二枚标签的声明会落在 `}` 与 `else if` 之间（非法 C）。
-    if (isVariantSelect) {
+    if (isVariantSelect && !isDateSelect) {
         auto cmpSuffix = [](BinaryOp op) -> std::string {
             switch (op) {
                 case BinaryOp::Eq:  return "Eq";
@@ -192,6 +270,11 @@ void CCodeGen::visit(SelectCaseStmt& node) {
            依据是真 VB6 /make 实测（2026-11-07）：主语 7 + Case "07" 不命中（串比），
            主语 "07" + Case 7 命中（数比）—— 二进制比较那条「数值恒小于字符串」在这里不成立。 */
         auto cmpPrefix = [&](Expr* lbl) -> std::string {
+            // §11.192: 标签是 Date 形 ⇒ 走 Variant-Variant 那一档（vb6_VarCmp*）——
+            // 它的那套口径（VT_NULL 无序、VT_DATE 与文本静默解析，§11.191）才是真机
+            // 在 P250 A7/A8 上的读数；把主语往 Date 档拉的 VarSelCmp 会把 Null 抛成
+            // 94（实测 A8 误命中），与真机“不命中、不报错”相反。
+            if (lbl && inferExprType(*lbl) == Vb6Type::Date) return "vb6_VarCmp";
             if (lbl && inferExprType(*lbl) != Vb6Type::Variant) return "vb6_VarSelCmp";
             return "vb6_VarCmp";
         };
@@ -299,16 +382,55 @@ void CCodeGen::visit(SelectCaseStmt& node) {
         for (size_t vi = 0; vi < caseClause->values.size(); vi++) {
             auto& cv = caseClause->values[vi];
             std::string cond;
+            // §11.190/§11.192: Date 主语的标签 —— 串档折成日期序列, Variant 标签走 CDate 那一档
+            // (文本按日期解析、数值原样、Null 抛 94、坏文本抛 13; 真机 P250 的 A3/A4 就是这两档),
+            // 其余按数值原样。
+            // §11.193: 串主语的标签若是 Date 形 —— 先折成 VB6 自己的短日期文本再按串比。
+            // 真机 p253 的读数是「按文本比」: T3 (`CStr(CDate(...))` = "2021/3/4") 命中,
+            // T1 "9999" > #1/1/2021# 命中, T5 "2021-03-05" 不命中 (`-` < `/`)。
+            auto strLabel193 = [&](Expr* lbl, const std::string& txt) -> std::string {
+                if (!isStringSelect) return txt;
+                if (lbl && inferExprType(*lbl) == Vb6Type::Date)
+                    return "vb6_CStrDate(" + txt + ")";
+                return txt;
+            };
+            auto dateLabel190 = [&](Expr* lbl, const std::string& txt) -> std::string {
+                if (!isDateSelect) return txt;
+                // 「这格是 Date 吗」与比较站同一个问句形状: 先问语义类型, 再补数组元素那一形
+                // (inferExprType 对数组元素答 Variant, 与 §11.190 的 Y3 同因)。
+                auto isDate190 = [&](Expr* e) -> bool {
+                    if (!e) return false;
+                    if (inferExprType(*e) == Vb6Type::Date) return true;
+                    if (e->kind == ASTNodeKind::IndexOrCallExpr) {
+                        const auto& ic = static_cast<const IndexOrCallExpr&>(*e);
+                        if (ic.callee && ic.callee->kind == ASTNodeKind::IdentifierExpr) {
+                            auto it = arrayElemTypes_.find(Symbol::toLower(
+                                static_cast<const IdentifierExpr&>(*ic.callee).name));
+                            return it != arrayElemTypes_.end() && it->second == Vb6Type::Date;
+                        }
+                    }
+                    return false;
+                };
+                Vb6Type lt190 = lbl ? inferExprType(*lbl) : Vb6Type::Double;
+                if (isDate190(lbl)) return txt;
+                if (lt190 == Vb6Type::String) return "vb6_DateVal(" + txt + ")";
+                if (lt190 == Vb6Type::Variant) return "vb6_CDate(" + txt + ")";
+                return txt;
+            };
 
             if (cv.isIsClause) {
                 // Case Is > 0 → tempVar > 0 (比较符在 cv.relOp, 右操作数在 cv.value)
                 if (cv.hasRelOp && cv.value) {
                     emitExpr(*cv.value);
                     std::string rightVal = std::move(lastExpr_);
-                    if (isStringSelect) {
+                    if (isDateSelect) {
+                        cond = tempVar + " " + mapBinaryOp(cv.relOp) + " " + dateLabel190(cv.value.get(), rightVal);
+                    } else if (isStringSelect) {
                         // 字符串比较: vb6_StrCmp(tempVar, rightVal) op 0
                         // <vbeclipse>: 本模块 Option Compare Text → 恒文本入口
-                        cond = std::string(optionCompareText_ ? "vb6_StrCmpT(" : "vb6_StrCmp(") + tempVar + ", " + rightVal + ") " + mapBinaryOp(cv.relOp) + " 0";
+                        // §11.193: 标签是日期时先折成 VB6 自己的短日期文本 (vb6_CStrDate — 与
+                        // CStr(Date) 同一个出口), 再按串比 (真机 p253: T3 命中、T1/T2/T5 全对)。
+                        cond = std::string(optionCompareText_ ? "vb6_StrCmpT(" : "vb6_StrCmpL(") + tempVar + ", " + strLabel193(cv.value.get(), rightVal) + ") " + mapBinaryOp(cv.relOp) + " 0";
                     } else if (isFloatSelect) {
                         // Fix 136: Single 语义 — Case 侧也按 float 求值
                         cond = "(float)" + tempVar + " " + mapBinaryOp(cv.relOp) + " (float)(" + rightVal + ")";
@@ -329,10 +451,13 @@ void CCodeGen::visit(SelectCaseStmt& node) {
                 std::string lo = std::move(lastExpr_);
                 emitExpr(*cv.toValue);
                 std::string hi = std::move(lastExpr_);
-                if (isStringSelect) {
+                if (isDateSelect) {
+                    cond = tempVar + " >= " + dateLabel190(cv.value.get(), lo) + " && " + tempVar
+                           + " <= " + dateLabel190(cv.toValue.get(), hi);
+                } else if (isStringSelect) {
                     // 字符串范围比较: wcscmp >= lo && wcscmp <= hi
-                    cond = std::string(optionCompareText_ ? "vb6_StrCmpT(" : "vb6_StrCmp(") + tempVar + ", " + lo + ") >= 0 && "
-                           + (optionCompareText_ ? "vb6_StrCmpT(" : "vb6_StrCmp(") + tempVar + ", " + hi + ") <= 0";
+                    cond = std::string(optionCompareText_ ? "vb6_StrCmpT(" : "vb6_StrCmpL(") + tempVar + ", " + strLabel193(cv.value.get(), lo) + ") >= 0 && "
+                           + (optionCompareText_ ? "vb6_StrCmpT(" : "vb6_StrCmpL(") + tempVar + ", " + strLabel193(cv.toValue.get(), hi) + ") <= 0";
                 } else if (isFloatSelect) {
                     // Fix 136: Single 语义范围比较
                     cond = "(float)" + tempVar + " >= (float)(" + lo + ") && (float)" + tempVar + " <= (float)(" + hi + ")";
@@ -342,8 +467,10 @@ void CCodeGen::visit(SelectCaseStmt& node) {
             } else {
                 // 精确匹配
                 emitExpr(*cv.value);
-                if (isStringSelect) {
-                    cond = std::string(optionCompareText_ ? "vb6_StrCmpT(" : "vb6_StrCmp(") + tempVar + ", " + lastExpr_ + ") == 0";
+                if (isDateSelect) {
+                    cond = tempVar + " == " + dateLabel190(cv.value.get(), lastExpr_);
+                } else if (isStringSelect) {
+                    cond = std::string(optionCompareText_ ? "vb6_StrCmpT(" : "vb6_StrCmpL(") + tempVar + ", " + strLabel193(cv.value.get(), lastExpr_) + ") == 0";
                 } else if (isFloatSelect) {
                     // Fix 136: Single 语义精确匹配
                     cond = "(float)" + tempVar + " == (float)(" + lastExpr_ + ")";

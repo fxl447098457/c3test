@@ -84,7 +84,9 @@ if ($allN -ne 3) { $bad += ('R1 bare-name census across src = ' + $allN + ' (wan
 # ---- R2: 翻串档那一发的形状 ----
 $flipN = @([regex]::Matches($select, 'isStringSelect\s*=\s*true')).Count
 if ($flipN -ne 1) { $bad += ('R2 the carrier flip isStringSelect = true = ' + $flipN + ' (want exactly 1)') }
-$guard = [regex]::Match($select, '(?s)if \(!isStringSelect && !isFloatSelect && testType == Vb6Type::Variant\s*\r?\n\s*&& labelClass == SelectCaseLabelClass::AllString\) \{\s*\r?\n\s*isStringSelect = true;')
+# §11.195: 主语是 Date 数组元素/UDT 成员时 inferExprType 答 Variant, 这一闸必须让路 (!\)。
+# §11.196: 日期内建主语也要让路 (!\)。
+$guard = [regex]::Match($select, '(?s)if \(!isStringSelect && !isFloatSelect && !isDateSelect && !dateBuiltinSubj196\s*\r?\n\s*&& testType == Vb6Type::Variant\s*\r?\n\s*&& labelClass == SelectCaseLabelClass::AllString\) \{\s*\r?\n\s*isStringSelect = true;')
 if (-not $guard.Success) {
     $bad += 'R2 flip is not inside the single if that asks BOTH testType == Vb6Type::Variant AND the label authority (AllString) (want that exact guard)'
 }
@@ -154,7 +156,8 @@ if ($packCallN -ne 1) { $bad += ('R6 label packer wrapVariantValue(ast, expr) = 
 if ($handPackN -ne 0) { $bad += ('R6 cgen_select.cpp hand-rolls a Variant packer (quoted VariantLong/String/Double = ' + $handPackN + '; want 0 - reuse wrapVariantValue)') }
 if ($hardN -ne 0) { $bad += ('R6 hard-coded binary cmp names in the carrier arm = ' + $hardN + ' (want 0: 走 cmpPrefix 那一处)') }
 if ($selN -ne 1) { $bad += ('R6 "vb6_VarSelCmp" prefix literal = ' + $selN + ' (want exactly 1: typed-label arm)') }
-if ($fallN -ne 1) { $bad += ('R6 "vb6_VarCmp" prefix literal = ' + $fallN + ' (want exactly 1: Variant-slot label arm)') }
+# §11.192: 第二枚 = Date 标签那一支（A7/A8 真机读数：文本按日期静默解析、Null 不命中且不报错）。
+if ($fallN -ne 2) { $bad += ('R6 "vb6_VarCmp" prefix literal = ' + $fallN + ' (want exactly 2: Variant-slot label arm + Date label arm)') }
 if ($prefixN -ne 4) { $bad += ('R6 cmpPrefix( use sites = ' + $prefixN + ' (want exactly 4: Case Is / range low / range high / exact))') }
 if ($boolN -ne 1) { $bad += ('R6 quoted vb6_VariantToBool( emit = ' + $boolN + ' (want exactly 1: the bare Case Is arm)') }
 if ($mixDecN -ne 1) { $bad += ('R6 the carrier decision asks SelectCaseLabelClass::Mixed = ' + $mixDecN + ' times (want exactly 1)') }
@@ -166,7 +169,8 @@ if ($wantN -ne 3) { $bad += ('R6 wantVariantCarrier sites = ' + $wantN + ' (want
 $slotOutN  = @([regex]::Matches($select, 'bool\* outSlotLabel')).Count
 $slotDecN  = @([regex]::Matches($helpers, 'bool\* outSlotLabel')).Count
 $slotFlipN = @([regex]::Matches($select, 'if \(slotLabel\) \{ isStringSelect = false; isFloatSelect = false; \}')).Count
-$slotGateN = @([regex]::Matches($select, 'isVariantSelect = wantVariantCarrier && \(testIsVariant \|\| slotLabel\)')).Count
+# §11.196: 第三个准入是日期内建主语 (|| dateBuiltinSubj196) —— 它同样走整枚槽。
+$slotGateN = @([regex]::Matches($select, 'isVariantSelect = wantVariantCarrier && \(testIsVariant \|\| slotLabel \|\| dateBuiltinSubj196\)')).Count
 $slotBoxN  = @([regex]::Matches($select, 'wrapVariantValue\(node\.testExpr\.get\(\), testVar\)')).Count
 $slotOwnN  = @([regex]::Matches($select, 'subjectBoxOwned')).Count
 if ($slotOutN -ne 1) { $bad += ('R7 outSlotLabel in the master definition = ' + $slotOutN + ' (want exactly 1)') }

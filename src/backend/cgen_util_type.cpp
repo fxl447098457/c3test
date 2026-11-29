@@ -165,6 +165,28 @@ static uint32_t g_inferCacheEpoch = 0;
 
 void CCodeGen::bumpInferEpoch() { ++g_inferCacheEpoch; }
 
+/* 账 #305 §11.157 (第一百七十四刀): 数组元素读的**声明元素档** —— 本刀只问一格:
+ * Boolean。为什么只问这一格: 其余档 (Long/Integer/Byte/Double) 现在都走
+ * `vb6_CStr(vb6_VariantFromValue(VB6_SA_AT(...)))` 那条装箱路，格式化结果与
+ * 直接 CStrLong/CStrDbl 碰巧相同 (实测 Q1..Q4)；Boolean 不同 —— VB6 拼串交
+ * "True"/"False"，装箱走 int32 归档交 "-1"。加档会让每一格数组元素都换形状，
+ * 那是另一个刀的事；这一刀只把有实证差异的那一格补上。 */
+bool CCodeGen::arrayElemIsDeclaredBoolean(const IndexOrCallExpr& call) const {
+    if (!call.callee || call.positional.empty()) return false;
+    if (call.callee->kind == ASTNodeKind::IdentifierExpr) {
+        auto& id = static_cast<const IdentifierExpr&>(*call.callee);
+        auto it = arrayElemTypes_.find(Symbol::toLower(id.name));
+        return it != arrayElemTypes_.end() && it->second == Vb6Type::Boolean;
+    }
+    if (call.callee->kind == ASTNodeKind::MemberAccessExpr
+        || call.callee->kind == ASTNodeKind::WithMemberExpr) {
+        bool isArr = false;
+        Vb6Type et = inferUdtFieldVb6Type(call.callee.get(), &isArr);
+        return isArr && et == Vb6Type::Boolean;
+    }
+    return false;
+}
+
 Vb6Type CCodeGen::inferExprType(Expr& expr) const {
     C3ScopeTimer _c3t(1);   // ai/030 续: 累计统计计在包装层 (缓存命中也算一次问)
     const uint32_t ep = g_inferCacheEpoch;
@@ -176,6 +198,34 @@ Vb6Type CCodeGen::inferExprType(Expr& expr) const {
 }
 
 Vb6Type CCodeGen::inferExprTypeImpl(Expr& expr) const {
+    // §11.197 (第二百一十四刀): 裸写的**零参日期内建** `Now` / `Date` / `Time` 一律答 Date。
+    // 为什么要问在最前面: 这三枚名字在解析成**标识符**还是**零参调用**上并不稳定 (两种写法并发),
+    // 而无论哪一种, 旧路径都会给出非 Date 的答案 —— 标识符落到栈底 Variant, 零参调用落到
+    // 符号表里那份登记。后果是 `CStr(Now)` 发成 `vb6_CStr(vb6_VariantFromValue(vb6_Now()))`,
+    // 真机打 `2026/11/27 10:22:18`, C3 打裸序列号 `46353.4325925926` (P264 的 N1/N2)。
+    // 同名局部变量/形参由 knownLocalVars_ 否决 (它们真有自己的类型)。
+    if (expr.kind == ASTNodeKind::IdentifierExpr || expr.kind == ASTNodeKind::IndexOrCallExpr) {
+        const IdentifierExpr* id197 = nullptr;
+        bool bareZeroArg197 = true;
+        if (expr.kind == ASTNodeKind::IdentifierExpr) {
+            id197 = static_cast<const IdentifierExpr*>(&expr);
+        } else {
+            const auto& ic197 = static_cast<const IndexOrCallExpr&>(expr);
+            if (ic197.callee && ic197.callee->kind == ASTNodeKind::IdentifierExpr
+                && ic197.positional.empty()) {
+                id197 = static_cast<const IdentifierExpr*>(ic197.callee.get());
+            } else {
+                bareZeroArg197 = false;
+            }
+        }
+        if (id197 && bareZeroArg197) {
+            const std::string lb197 = Symbol::toLower(id197->name);
+            if ((lb197 == "now" || lb197 == "date" || lb197 == "time")
+                && !knownLocalVars_.count(lb197)) {
+                return Vb6Type::Date;
+            }
+        }
+    }
     switch (expr.kind) {
         case ASTNodeKind::IdentifierExpr: {
             auto& id = static_cast<IdentifierExpr&>(expr);
@@ -193,6 +243,10 @@ Vb6Type CCodeGen::inferExprTypeImpl(Expr& expr) const {
             // Fix 175: Date 必须先于 Double 判 (Date 变量同时登记在 knownDoubleVars_
             // 里以复用既有 double 取值路径, 口径同 Fix 117c 的 Single)。
             if (knownDateVars_.count(lower)) return Vb6Type::Date;
+            // 账 #305 §11.162 (第一百七十九刀): 同理 Currency 也登记在 knownDoubleVars_
+            // 里 (C 侧同为 double), 必须**先于 Double** 判 —— 否则 `c * 1` 这类算术的
+            // promote 看不到 Currency 档。真机 P179: c*1 / c+0 / -c 都是 Currency(6)。
+            if (knownCurrencyVars_.count(lower)) return Vb6Type::Currency;
             if (knownDoubleVars_.count(lower)) return Vb6Type::Double;
             // ai/022 W1: 必须先于 knownLongVars_ 判 (口径同 Fix 175 的 Date) ——
             // As Boolean 的 C 型与 Integer 同串, 只按 C 类型登记就永远看不见布尔。
@@ -275,7 +329,38 @@ Vb6Type CCodeGen::inferExprTypeImpl(Expr& expr) const {
         case ASTNodeKind::BinaryExpr: {
             auto& bin = static_cast<BinaryExpr&>(expr);
             // 字符串连接运算符 → String
-            if (bin.op == BinaryOp::Concat) return Vb6Type::String;
+            // §11.225 (第二百四十三刀): 但**两侧都能是 Null** 时结果可以是 Null
+            // （真机 .temp/k233p: v = Null: w = Null: y = v & w ⇒ IsNull(y)=True）。
+            // 这一格必须答 Variant，否则下游会把「可能是 Null 的串」当必真串用：
+            // String 目标该报 94，Variant 目标该拿到 Null。
+            if (bin.op == BinaryOp::Concat) {
+                if (concatOperandCanBeNull(*bin.left) && concatOperandCanBeNull(*bin.right))
+                    return Vb6Type::Variant;
+                return Vb6Type::String;
+            }
+            // §11.226 (第二百四十四刀): `+` 的 Null 传播 —— 任一侧能是 Null（或 Empty
+            // 字面量）时，发码交 vb6_VarAddV，C 表达式是整只 vb6_VARIANT ⇒ 这里必须答
+            // Variant。与发码站同问 addNeedsVarArith226（一枚判据，两处同一个答案）。
+            if (addNeedsVarArith226(expr)) return Vb6Type::Variant;
+            // §11.227 (第二百四十五刀): 一侧 String、另一侧数值的 `+` 是**数值加法**
+            // （发码站交 vb6_VarAddV），结果档由 VarAdd 自己定 ⇒ 这里必须答 Variant。
+            // 不接这一句时 String 目标会把一枚 VARIANT 当 BSTR 用（或反着）。
+            if (bin.op == BinaryOp::Add) {
+                const Vb6Type lt227 = inferExprType(*bin.left);
+                const Vb6Type rt227 = inferExprType(*bin.right);
+                auto num227 = [](Vb6Type t) {
+                    return t == Vb6Type::Long || t == Vb6Type::Integer
+                        || t == Vb6Type::Byte || t == Vb6Type::Boolean
+                        || t == Vb6Type::Double || t == Vb6Type::Single
+                        || t == Vb6Type::Currency || t == Vb6Type::LongPtr
+                        || t == Vb6Type::ULong || t == Vb6Type::SByte
+                        || t == Vb6Type::UInteger || t == Vb6Type::ULongLong
+                        || t == Vb6Type::LongLong;
+                };
+                if ((lt227 == Vb6Type::String && num227(rt227))
+                    || (rt227 == Vb6Type::String && num227(lt227)))
+                    return Vb6Type::Variant;
+            }
             // 比较运算符 → Boolean
             if (bin.op == BinaryOp::Eq || bin.op == BinaryOp::Neq ||
                 bin.op == BinaryOp::Lt || bin.op == BinaryOp::Gt ||
@@ -378,6 +463,24 @@ Vb6Type CCodeGen::inferExprTypeImpl(Expr& expr) const {
                 // 有符号/无符号提升规则各写一遍 —— `2 \ u` 这类换边写法就会漂移。
                 if (bin.op == BinaryOp::IntDiv || bin.op == BinaryOp::Mod)
                     return intDivResultType(lt, rt);
+                // 账 #305 §11.162 (第一百七十九刀): `*` 的货币规则与 `+` `-` 不同。
+                // 真机 P179: c*1.5 (A8) / 1.5*c (A9) / c*d (B2) 都是 **Double(5)**
+                // 且不圈 (B2 打 102.48525225); 而 c*1 (A1) / c*2 (A6) / c*i (A7) /
+                // c*10000& (C1) 是 Currency(6)。+ - 则相反: c+0.5 (A10) / c+d (B1) /
+                // c+s (B3) 都回到 Currency 并圈到 4 位 (B3 真机 20.247, 改前我们打
+                // 20.2469998703003)。promote 的 Currency 档比 Double 高, 对 + - 正好
+                // 是想要的, 对 * 会把浮点乘法也算回币 —— 所以只在 * 这里拦一道。
+                // ⚠ 只拦「Currency × Single/Double」这一对。不能写成「有一侧是
+                // Single/Double 就答 Double」—— 那会把 Single*Single (VB6 仍是
+                // Single 4) 一并拉成 Double, 实测全语料 16 条发码漂移全是这个误伤。
+                if (bin.op == BinaryOp::Mul) {
+                    const bool lCur15 = (lt == Vb6Type::Currency);
+                    const bool rCur15 = (rt == Vb6Type::Currency);
+                    const bool lFloat15 = (lt == Vb6Type::Single || lt == Vb6Type::Double);
+                    const bool rFloat15 = (rt == Vb6Type::Single || rt == Vb6Type::Double);
+                    if ((lCur15 && rFloat15) || (rCur15 && lFloat15))
+                        return Vb6Type::Double;
+                }
                 return TypeSystem::promote(lt, rt);
             }
         }
@@ -392,6 +495,34 @@ Vb6Type CCodeGen::inferExprTypeImpl(Expr& expr) const {
         case ASTNodeKind::IndexOrCallExpr: {
             // 函数调用: 返回函数返回类型
             auto& call = static_cast<IndexOrCallExpr&>(expr);
+
+            // §11.157 (第一百七十四刀): Boolean 数组元素读 = Boolean。
+            // 声明侧那一问在 arrayElemIsDeclaredBoolean 一处 (表 = arrayElemTypes_ /
+            // inferUdtFieldVb6Type)。答 Boolean 之后: 拼串站走 vb6_CStrBool
+            // ("True"/"False")，而 `元素 And True` 这一形也跟着回到 Boolean
+            // (以前元素答 Variant ⇒ And 降成 int32 ⇒ 拼串打 "-1")。
+            if (arrayElemIsDeclaredBoolean(call)) return Vb6Type::Boolean;
+
+            // 账 #305 §11.164 (第一百八十一刀): Currency 数组元素读 = Currency。
+            // 不答 Currency 就两处都错: 元素赋值不套 vb6_CCur（10.123456 直接存）、
+            // 装箱走 _Generic 答 VT_R8。真机 P186: A1 6|Currency|10.1235。
+            // 表与 Boolean 那一问同一张 (arrayElemTypes_ / inferUdtFieldVb6Type)。
+            if (call.callee && !call.positional.empty()) {
+                bool isArr164 = false;
+                Vb6Type et164 = Vb6Type::Unknown;
+                if (call.callee->kind == ASTNodeKind::IdentifierExpr) {
+                    auto& id164 = static_cast<const IdentifierExpr&>(*call.callee);
+                    auto it164 = arrayElemTypes_.find(Symbol::toLower(id164.name));
+                    if (it164 != arrayElemTypes_.end()) {
+                        et164 = it164->second;
+                        isArr164 = true;
+                    }
+                } else if (call.callee->kind == ASTNodeKind::MemberAccessExpr
+                           || call.callee->kind == ASTNodeKind::WithMemberExpr) {
+                    et164 = inferUdtFieldVb6Type(call.callee.get(), &isArr164);
+                }
+                if (isArr164 && et164 == Vb6Type::Currency) return Vb6Type::Currency;
+            }
 
             // C30-11 第八十刀 (§B228): `Len(<数值变量>)` 的真机档位是 **Integer**。
             // 真机探针 (`.temp/k78/lena.bas` D1/D2): Len(Integer 变)=2 / Len(Long 变)=4，
@@ -453,6 +584,40 @@ Vb6Type CCodeGen::inferExprTypeImpl(Expr& expr) const {
                 // `Debug.Print UCase(nv)` ⇒ vb6_DebugWriteBSTR(VARIANT), `If Trim(nv) = "a"`
                 // ⇒ vb6_StrCmp(VARIANT, BSTR) —— 三形都是 C2440。
                 if (!nullFamilyVExitCName(call).empty()) return Vb6Type::Variant;
+                // 账 #305 §11.166 (第一百八十三刀): Abs/Int/Fix/Round 在 **Currency 实参**上
+                // 保持 Currency（真机 P191: M1..M4/M6/M7/M9/M10 全部 6|Currency）。
+                // §11.204 (第二百二十一刀): Date 实参保持 Date（真机 P283: VarType(Int(t)) = 7、
+                // CStr(Int(t)) = "2021/3/4"、IsDate(Int(t)) = True）；§11.205 把 Abs/Round 也接进来。
+                // §11.207 (第二百二十四刀): 把这两条前账**合并成一条**——「返回子类型 = 实参子类型」
+                // 本来就是一个决定，继续按名字长名单只会越接越碎。真机 .temp/k224p/P298 十档矩阵：
+                //   Integer→2  Long→3  Single→4  Currency→6  Byte→17  Double→5  Date→7
+                //   Boolean→2（值为 -1），Int(2.5)/Round(2.5) 这种字面量仍是 5|Double。
+                // 语料里没有人重定义这四个名字（门 §R19 钉着），所以这一问不看符号种类。
+                {
+                    const std::string lb183 = Symbol::toLower(id.name);
+                    if ((lb183 == "abs" || lb183 == "int" || lb183 == "fix" || lb183 == "round")
+                        && !call.positional.empty() && call.positional[0]
+                        && call.positional.size() <= 2) {
+                        // `Dim i As Integer` 在符号表里记成 Long（C 侧 int32_t），真正的
+                        // Integer 身份住在 knownIntVars_（与 isNarrowIntExpr 同一枚尺）——
+                        // 先问它，否则 Round(i) 会答 3|Long（真机 K5 = 2）。
+                        if (isNarrowIntExpr(call.positional[0].get())) return Vb6Type::Integer;
+                        switch (inferExprType(*call.positional[0])) {
+                        case Vb6Type::Integer:
+                        case Vb6Type::Long:
+                        case Vb6Type::Single:
+                        case Vb6Type::Double:
+                        case Vb6Type::Currency:
+                        case Vb6Type::Date:
+                        case Vb6Type::Byte:
+                            return inferExprType(*call.positional[0]);
+                        case Vb6Type::Boolean:
+                            return Vb6Type::Integer;   /* VB6: Int(CBool(True)) = 2|Integer */
+                        default:
+                            break;
+                        }
+                    }
+                }
                 if (sym) return sym->type;
                 // 语义层 builtin_funcs.inc 没登记、但 cgen 发射表里有名字的那一族
                 // (LenB / InStrB / LeftB / TypeOf / LoadRes* …)。没有这一问时它们一律
@@ -526,7 +691,11 @@ Vb6Type CCodeGen::inferExprTypeImpl(Expr& expr) const {
                     std::transform(memLower.begin(), memLower.end(), memLower.begin(), ::tolower);
                     if (memLower == "number") return Vb6Type::Long;
                     if (memLower == "description" || memLower == "source") return Vb6Type::String;
-                    if (memLower == "helppath" || memLower == "helpfile" || memLower == "helpcontext") return Vb6Type::String;
+                    if (memLower == "helppath" || memLower == "helpfile") return Vb6Type::String;
+                    // §11.219 (第二百三十六刀): HelpContext 是 **Long**, 不是 String。
+                    // 旧行把它与 HelpFile 排在一条“一律 String”的臂里 ⇒ `"n=" & Err.HelpContext`
+                    // 拼接不套 vb6_CStrLong, 整数 42 当 BSTR 指针传 ⇒ 0xC0000005（本刀探针实测）。
+                    if (memLower == "helpcontext") return Vb6Type::Long;
                     if (memLower == "lastdllerror") return Vb6Type::Long;
                 }
                 // 第二步: App 的四个 BSTR 成员 —— 删掉 C 出口名表之后, 读侧折叠
@@ -1505,6 +1674,19 @@ bool CCodeGen::isVariantSlot(const std::string& cExpr, const Expr* ast) const {
     // of type vb6_VARIANT — also a Variant expression.
     if (cExpr.compare(start, 21, "VB6_SA_AT(vb6_VARIANT") == 0) return true;
 
+    // §11.232 (第二百五十刀): 多维 Variant 数组元素 (`VB6_SA_ND_AT2(vb6_VARIANT, …)`) 同样是
+    // Variant 槽。旧判据只认 1 维那一形，于是 `Dim b(1 To 2, 1 To 2) As Variant` 的
+    // `Len(b(1,2))` 发成 `vb6_Len(vb6_VARIANT)` —— 当场 C2440（真机 P363 那一版的 C7/C8）。
+    {
+        static const std::string kNdVariantPrefixes[] = {
+            "VB6_SA_ND_AT2(vb6_VARIANT", "VB6_SA_ND_AT3(vb6_VARIANT",
+            "VB6_SA_ND_AT4(vb6_VARIANT", "VB6_SA_ND_ATN(vb6_VARIANT",
+        };
+        for (const auto& pfxNd : kNdVariantPrefixes) {
+            if (cExpr.compare(start, pfxNd.size(), pfxNd) == 0) return true;
+        }
+    }
+
     // Fix 045: 检查项目函数是否返回 Variant — 通过 driver.cpp 预扫描构建的
     // C 函数名集合. 提取 C 表达式中的函数名 (从 start 到第一个 '(') 并查集合.
     if (variantReturnFuncs_) {
@@ -1748,6 +1930,12 @@ std::string CCodeGen::getRuntimeParamCType(const std::string& funcName, size_t p
         {"vb6_Chr",             {"int32_t"}},
         {"vb6_Asc",             {"BSTR"}},
         {"vb6_Hex",             {"int32_t"}},
+        // §11.220 (第二百三十七刀): 64 位载体那一阶（发码侧按静态档选名字）。
+        {"vb6_HexLng64",        {"int64_t"}},
+        {"vb6_OctLng64",        {"int64_t"}},
+        // §11.221 (第二百三十八刀): 指针宽那一阶（LongPtr）。
+        {"vb6_HexLngPtr",       {"intptr_t"}},
+        {"vb6_OctLngPtr",       {"intptr_t"}},
         {"vb6_Oct",             {"int32_t"}},
         // 类型转换
         {"vb6_CStr",            {"vb6_VARIANT"}},
@@ -1779,8 +1967,17 @@ std::string CCodeGen::getRuntimeParamCType(const std::string& funcName, size_t p
         {"vb6_MsgBox1",         {"BSTR"}},
         // 错误处理
         {"vb6_ErrRaise",        {"int32_t", "BSTR", "BSTR"}},
+        // §11.219 (第二百三十六刀): 五参 Raise（helpfile / helpcontext）+ 那两格的读写出口。
+        {"vb6_ErrRaiseEx",      {"int32_t", "BSTR", "BSTR", "BSTR", "int32_t"}},
+        {"vb6_ErrHelpFile",     {}},
+        {"vb6_ErrHelpContext",  {}},
+        {"vb6_ErrSetSource",    {"BSTR"}},
+        {"vb6_ErrSetDescription", {"BSTR"}},
+        {"vb6_ErrSetHelpFile",  {"BSTR"}},
+        {"vb6_ErrSetHelpContext", {"int32_t"}},
         {"vb6_ErrNumber",       {}},
         {"vb6_ErrDescription",  {}},
+        {"vb6_ErrorFunc",      {"int32_t"}},   // §11.223: Error(n) 函数面
         {"vb6_ErrSource",       {}},
         {"vb6_ErrClear",        {}},
         // IsMissing
@@ -2336,9 +2533,123 @@ const char* CCodeGen::narrowCheckFnForVbType(Vb6Type t, int* bits) const {
     }
 }
 
+std::string CCodeGen::currencyAssignWrap(Expr* target, const std::string& cValue) const {
+    if (!target || cValue.empty()) return cValue;
+    /* 账 #305 §11.158 (第一百七十五刀): Currency 是**定点 4 位** (VT_CY = 值×10000)。
+     * C3 用 double 承载, 赋值站以前直接存原值 ⇒ `c = 10.123456` 打 10.123456,
+     * VB6 存 10.1235 (探针 .temp/k174/p1 的 P5)。折数只问 RTL 那一位主人 vb6_CCur
+     * (它也是 CCur() 的出口: round(v*10000)/10000) —— 两处口径必须同一份, 不手写 round。
+     * 两个站 (Assignment / Let) 共用这一枚: 它们在 AST 上是两条语句。
+     * 在册: 表达式**中间**的 Currency 运算仍按 double 走 (VB6 每步都圈), 本刀只圈赋值站。 */
+    if (inferExprType(*target) == Vb6Type::Currency)
+        return "vb6_CCur(" + cValue + ")";
+    /* 裸名那一形在这里也问一遍按名表（它仍是裸名的权威，与装箱站共用）。
+     * 注: §11.158 时 Currency 变量的 inferExprType 还答 Double（与 Date 同族、C 层同为
+     * double），§11.162 起它先于 knownDoubleVars_ 答 Currency —— 两条口径不冲突，表仍是一份。
+     * ⚠ 不查 symTab_: locals 在那里查不到 (探针实测 lookup/lookupLocal 均回 null)。
+     * 成员/属性/UDT 字段不走这条: 上面 inferExprType 那一问已答 (§11.153 同一枚证据)。 */
+    if (target->kind == ASTNodeKind::IdentifierExpr) {
+        std::string lower = static_cast<IdentifierExpr&>(*target).name;
+        if (lower.compare(0, 4, "me->") == 0) lower = lower.substr(4);
+        else if (lower.size() > 4 && lower[0] == '(' && lower[1] == '*'
+                 && lower.back() == ')')
+            lower = lower.substr(2, lower.size() - 3);
+        std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+        if (knownCurrencyVars_.count(lower))
+            return "vb6_CCur(" + cValue + ")";
+    }
+    /* 数组元素那一形**故意不在此列** (探针 .temp/k175/p2 的 M2)：Currency 数组的元素槽
+     * 是 `int64_t` 且**未按 10000 放大** (`VB6_SA_AT(int64_t, ca, 1) = 10.12…` → 打 10),
+     * 小数在存储层就被截掉了 —— 那是另一条腿，本刀圈不上它。留在册。 */
+    return cValue;
+}
+
+std::string CCodeGen::currencyByValArgWrap(Expr* arg, const std::string& cValue,
+                                          Vb6Type paramType, bool isByVal) const {
+    /* 账 #305 §11.160 (第一百七十七刀): **ByVal Currency 形参在调用点就折数**。
+     * 真 VB6 探针 .temp/k177p（P177.bas，编译后写文件）读数:
+     *   A1 1.234567 -> 1.2346    B1 Double 1.234567 -> 1.2346
+     *   B2 10.123456 -> 10.1235  E1 Variant 1.234567 -> 1.2346
+     *   A4 0.00005 -> 0.0001     G1/G2 整数档原样
+     *   H1 ByRef x = x*1.0001 -> 1.2346（折在被调方赋值站，不在调用点）
+     * 改前 C3 把 double 原值直接交给 C 侧同为 double 的形参（C 类型相同 ⇒ 不发任何
+     * 换算），于是 A1 打 1.234567、B2 打 10.123456。
+     *
+     * 判据:
+     *   - 只认 ByVal Currency 形参；ByRef 交地址，不折（H1 两边本来就相同）；
+     *   - 实参已经是 Currency（inferExprType 答 Currency，或裸名在 knownCurrencyVars_
+     *     里）⇒ 已 4 位，不重复折；
+     *   - 整数档（Byte/Integer/Long/Boolean/LongLong…）交给 Currency 是精确的，不折；
+     *   - 已带 vb6_CCur( 前缀（String→Currency 那一站）不重复折；
+     *   - 地址/复合字面量（& 开头）不动。
+     * 折数只问 RTL 那一位主人 vb6_CCur（§11.159 起它又只问 vb6_CurrencyScale），
+     * 发码侧不另写 round。
+     */
+    if (!isByVal || paramType != Vb6Type::Currency || !arg) return cValue;
+    if (cValue.empty() || cValue[0] == '&') return cValue;
+    if (cValue.rfind("vb6_CCur(", 0) == 0) return cValue;
+    if (cValue.rfind("vb6_CurrencyScale(", 0) == 0) return cValue;
+
+    /* 裸名先问按名表: `Dim c As Currency` 的 inferExprType 答 Double（§11.158 实测）。 */
+    if (arg->kind == ASTNodeKind::IdentifierExpr) {
+        std::string lower = static_cast<const IdentifierExpr&>(*arg).name;
+        if (lower.compare(0, 4, "me->") == 0) lower = lower.substr(4);
+        else if (lower.size() > 4 && lower[0] == '(' && lower[1] == '*'
+                 && lower.back() == ')')
+            lower = lower.substr(2, lower.size() - 3);
+        std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+        if (knownCurrencyVars_.count(lower)) return cValue;
+    }
+
+    const Vb6Type vt = inferExprType(*arg);
+    if (vt == Vb6Type::Currency) return cValue;
+    /* 只折「带小数」的源档。整数档交给 Currency 是精确的；String 已由 String→Currency
+     * 那一站折过（F1/F2）；Unknown/Object 不碰（证不出，且可能是指针）。 */
+    if (vt != Vb6Type::Double && vt != Vb6Type::Single && vt != Vb6Type::Date
+        && vt != Vb6Type::Variant)
+        return cValue;
+    return "vb6_CCur(" + cValue + ")";
+}
+
+std::string CCodeGen::currencyVariantBox(Expr* expr, const std::string& cExpr) const {
+    /* 账 #305 §11.161 (第一百七十八刀): Currency 变量装进 Variant 的**身份**。
+     * 真 VB6 探针 .temp/k178p（P178.bas，编译后写文件）:
+     *   P1  v = c（局部 Currency）      -> type=6 Currency str=10.1235
+     *   P12 ShowV "P12", c（ByVal Variant 形参）-> type=6
+     *   P13 v = m_c（模块级 Currency）   -> type=6
+     *   P6/P7/P8 Double 变量/字面量     -> type=5（反向证人，必须仍 VT_R8）
+     *   P9  v = 1（Integer 字面量）     -> type=2
+     * 改前 C3: P1 打 type=5 Double —— Currency 在 C 侧就是 double, 当时 inferExprType 与
+     * `_Generic` 都只能答 VT_R8（§11.162 起裸名的 inferExprType 已答 Currency, 本出口
+     * 仍保留为装箱站的唯一判据, 不依赖那一步）。CCur()（P2）与返回 Currency 的函数（P3）
+     * 本来就对，因为那条路上的类型推断答 Currency。
+     *
+     * 判据（只认**裸名**，只问赋值站/实参折数站共用的那张 knownCurrencyVars_）:
+     *   - 成员/数组元素/运算结果各自另有一条腿，本刀不碰（探针 P4/P5/P10 在册）；
+     *   - 已带 vb6_VariantCur( / vb6_VariantFromValue( 前缀不重复装。
+     * 两个装箱站共用这一枚: Variant 赋值（wrapVariantValue）与实参站（boxToVariant）。
+     */
+    if (!expr || cExpr.empty()) return std::string();
+    if (expr->kind != ASTNodeKind::IdentifierExpr) return std::string();
+    if (cExpr.rfind("vb6_VariantCur(", 0) == 0) return std::string();
+    if (cExpr.rfind("vb6_VariantFromValue(", 0) == 0) return std::string();
+    std::string lower = static_cast<const IdentifierExpr&>(*expr).name;
+    if (lower.compare(0, 4, "me->") == 0) lower = lower.substr(4);
+    else if (lower.size() > 4 && lower[0] == '(' && lower[1] == '*'
+             && lower.back() == ')')
+        lower = lower.substr(2, lower.size() - 3);
+    std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+    if (!knownCurrencyVars_.count(lower)) return std::string();
+    return "vb6_VariantCur(" + cExpr + ")";
+}
+
 std::string CCodeGen::narrowCheckAssign(Expr* target, Expr* value,
                                         const std::string& cValue) const {
     if (!target || cValue.empty()) return cValue;
+    {
+        const std::string cur158 = currencyAssignWrap(target, cValue);
+        if (cur158 != cValue) return cur158;   // Currency 目标不进窄整型那一档
+    }
     // 账 #261: 目标的窄整型档只从上面那一处出口问来 (改前这里自带一道
     // `kind != IdentifierExpr` 的闸门, 成员/数组元素两形因此整片不经检查)。
     Vb6Type tt = narrowTargetTypeOf(target);
@@ -2363,6 +2674,19 @@ std::string CCodeGen::narrowCheckAssign(Expr* target, Expr* value,
     if (vt == Vb6Type::Single || vt == Vb6Type::Double || vt == Vb6Type::Currency ||
         vt == Vb6Type::Date)
         return std::string(fn) + "(vb6_FltToLng(" + cValue + "))";
+
+    /* 账 #305 §11.155 (第一百七十二刀): String 源 → 窄整型目标。
+     * 以前直接发 `vb6_ChkLong(<BSTR>)` —— 把指针当整数 (实测 `n = "12"` 抛 Error 6)。
+     * 折数交给 RTL 的 _Generic 家族 (BSTR 臂 → vb6_NumVal 那位主人)，不在这里手写解析。 */
+    if (vt == Vb6Type::String) {
+        switch (tt) {
+            case Vb6Type::Integer:  return "vb6_CInt(" + cValue + ")";
+            case Vb6Type::Byte:     return "vb6_CByte(vb6_CDbl(" + cValue + "))";
+            case Vb6Type::Long:     return "vb6_CLng(" + cValue + ")";
+            case Vb6Type::LongLong: return "vb6_CLngLng(" + cValue + ")";
+            default: break;
+        }
+    }
 
     // C30-10 第四十六刀: `+ - * \ Mod` 两侧都是 Integer 档那条路，**发码里已经逐步套过
     // vb6_ChkInt**（越界即错误 6）⇒ 这里再套一层只是把同一个检查做两遍（热循环里每个

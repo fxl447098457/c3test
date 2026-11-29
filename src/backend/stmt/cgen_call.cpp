@@ -325,25 +325,39 @@ void CCodeGen::visit(CallStmt& node) {
             ~CallArgScope102() {
                 g->stmtCallArgSerial_.clear();
                 g->stmtCallArgEmitted_ = false;
-                g->stmtCallArgFirstLate_ = -1;
+                g->stmtCallArgLastRaise_ = -1;
                 g->stmtCallArgVarTemps_.clear();
+                g->comPropWrites_.clear();
+                g->comPropWriteWindow_ = false;
             }
         } callArgScope102_{this};
+        // 第一百九十一刀 (§11.174): 开闸条件从「实参含晚绑定 COM 读」放宽到「实参可能 raise」。
+        // 真机 A7/A8 (.temp/k191p/P217.bas) 量的口径与 §11.80 的 I 族同一条: 坏实参之后的
+        // 实参不求值、之前的恰好求值一次、被调方不进入 —— 只是暴雷源不限于晚绑定读。
+        // 改前 `Take2 FEscape(), LogTag(2)` 两个实参都求值且被调方进去了 (hits=1002 vs 真机 0)。
         if (node.callee && node.callee->kind == ASTNodeKind::IndexOrCallExpr) {
             auto& c102 = static_cast<IndexOrCallExpr&>(*node.callee);
+            int last102 = -1;
             for (size_t i102 = 0; i102 < c102.positional.size(); i102++) {
                 if (c102.positional[i102]
-                    && exprHasLateBoundComRead(c102.positional[i102].get())) {
-                    stmtCallArgFirstLate_ = (int)i102;
-                    stmtCallArgSerial_ = "_eg" + std::to_string(tempCounter_++);
-                    break;
+                    && (exprHasLateBoundComRead(c102.positional[i102].get())
+                        || exprCanRaiseStmt(c102.positional[i102].get()))) {
+                    last102 = (int)i102;
                 }
+            }
+            if (last102 >= 0) {
+                stmtCallArgLastRaise_ = last102;
+                stmtCallArgSerial_ = "_eg" + std::to_string(tempCounter_++);
             }
         }
         pendingChainObj_.clear();
         bool savedAsCallCallee = asCallCallee_;
+        // 账 #305 §11.147/§11.148: 只有语句位置这棵被调方表达式树里，属性读当 ByRef
+        // 实参才登记读-改-写（下面那条尾巴有“调用前/调用后”两个位置）。
+        comPropWriteWindow_ = true;
         asCallCallee_ = true;
         emitExpr(*node.callee);
+        comPropWriteWindow_ = false;
         asCallCallee_ = savedAsCallCallee;
         // 第一百一十四刀 (§11.96): 语句位置的 `With <UDT>: .ObjField.Method args`。
         // 外层成员访问 (cgen_expr_member_generic_access.inc 的 ST-GEN3 支) 把接收者交成
@@ -981,6 +995,8 @@ void CCodeGen::visit(CallStmt& node) {
         }
 
         const bool guard102 = !stmtCallArgSerial_.empty() && stmtCallArgEmitted_;
+        // 账 #305 §11.147: 读那一半 —— 临时量在调用前起手（先把属性值拷出来，再递它的地址）。
+        for (auto& pw147 : comPropWrites_) c_.emitLine(pw147.decl);
         if (guard102) {
             c_.emitLine("if (" + stmtCallArgSerial_ + " == vb6_ErrSerial()) {");
         }
@@ -993,8 +1009,17 @@ void CCodeGen::visit(CallStmt& node) {
         } else {
             c_.emitLine(callExpr + ";");
         }
+        // 账 #305 §11.147: 写回那一半 —— 调用回来经 Let 写回。放在守卫**里**：
+        // 「命中即整句中止」时调用被跳过，属性也不该变。
+        for (auto& pw147w : comPropWrites_) c_.emitLine(pw147w.setter);
         if (guard102) {
             c_.emitLine("}");
+        }
+        // 账 #305 §11.149 (第一百六十七刀): String 那一档临时量的归还。
+        // 放在守卫**外**: 守卫没放行时调用被跳过, 临时量里仍是 prop_get 新分配的那枚串,
+        // 更得退。标量五档没有这一行。
+        for (auto& pw149 : comPropWrites_) {
+            if (!pw149.release.empty()) c_.emitLine(pw149.release);
         }
         // 第一百零五刀 (§11.83): 聚合实参临时量的归还。守卫没放行时它仍是空的，
         // vb6_VariantClear 对空值是一次空转，故无条件发。
