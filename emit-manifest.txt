@@ -1,8 +1,9 @@
-# c3-exe sha256=6c152b9840bb9df187bc42f5e2053a738a5f4eb82a7df3e27bdf63cbdf6c23b6 size=9861120
+# c3-exe sha256=e3bdcce84da129d4dcbc664c6ef97254bd92f9bcf24cd8b32443c58fbd1b46e8 size=9819648
 # toolset pe-lnk=14.52 vs=18.12.12412.261 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervmadfh8
-# arch=x64 inputs=1192
-# tier: hermetic=1088 env=104
+# arch=x64 inputs=1194
+# tier: hermetic=1089 env=105
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
+# env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
 # env=tests/b132_typedcom_local_scope/B132Typed.vbp :: createobject-progid
 # env=tests/b133_with_carrier_scope/B133Carr.vbp :: createobject-progid
@@ -147,6 +148,8 @@ sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ascii256
 sha256=bf87c0a4c85f826ba54a1fb28618f68a52f703c384436a1607be90125c70a24b ascii256=1802ff24cdc40b7235d46af3016955a57a9ef49145634e11eec5ccb3bca6a00c rc=0 bytes=7070 tests/asm/AsmMixedX86.bas
 sha256=cfcda510d9ad007e604efa0b7653a7ec93173ea9558434ce9ae7f5728996ebea ascii256=6f0413e990f03a8ee7f67897dcebbccfb37117181e8de047e78335d80192a080 rc=0 bytes=4870 tests/asm/AsmTest.bas
 sha256=c6f9f6ba632371e4afc150322cc6c90a0c375c2a8624b66f5d54c46fa9297911 ascii256=d4efd78f9a377659ca6871da6db8e87d9a0738374b87ad5bca67ed29ed8753d8 rc=0 bytes=9226 tests/axcontrolsadd/AxAdd.vbp
+sha256=aed357b860659ebd84cc37a2d4213c7e6266844cd0ccd223b727523dd06aadf9 ascii256=585cca38da5d4d02a0de007f300a8966a1b8ff45a81bc5b2c4becfe0efbfa543 rc=0 bytes=1329 tests/axcontrolsadd/ShadowNames.bas
+sha256=cd93fa8c79ed73bb139ff0f1cf1e4dc4de549c3f6b696adfe61433553417ce0f ascii256=d6e08a5471adbba871ad84f9a8473f0a42b0c302f996dbcd50ed8e107d13af99 rc=0 bytes=10352 tests/axcontrolsadd/TnameShadow.vbp
 sha256=714cef161a904318dc720c00c05f7596f7abf2133873a819de20d2bec11a64e3 ascii256=62cd80c31e9aa730553ba3cd36c82b78eed19e906c111e137f2658eac5eb603b rc=0 bytes=1984 tests/b126_crossmod_objglobal/B126M1.bas
 sha256=e7c649db541c8a399c280d83613fc96b21f0317b9fb55079bb74cc9ef59ce15f ascii256=c19455abddc519e4a8e12f3805dc6b78151f0bc5d5e118d157a7a992799eaa96 rc=0 bytes=1805 tests/b126_crossmod_objglobal/B126M2.bas
 sha256=b78b5427e85162b7b211a822a2784ee07eac1832ad6e616232639d463fcc4c12 ascii256=64caa52ecb76eda00642417a91f167ec3969a21247d9261ca71e4789d99ae2cb rc=0 bytes=8390 tests/b126_crossmod_objglobal/B126ObjGlobal.vbp
