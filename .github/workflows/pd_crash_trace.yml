@@ -1,0 +1,77 @@
+name: PhotoDemon crash trace
+
+# 一次性探针：用 RelWithDebInfo 构建 C3（带 PDB），并在 C3_CRASH_TRACE=1 下复现
+# PhotoDemon x86 emit 的 0xC0000005，把 dbghelp 符号化调用栈打到控制台/工件。
+# 只 workflow_dispatch；不参与主链路。
+
+on:
+  workflow_dispatch:
+
+jobs:
+  crash:
+    name: PhotoDemon emit crash trace
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build C3.exe with symbols (RelWithDebInfo)
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null
+          if (-not $vsPath) { throw "No MSVC install" }
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvarsall.bat"
+          $envLines = & cmd /c "call `"$vcvars`" x64 >nul 2>&1 && set" 2>$null
+          foreach ($line in $envLines) {
+            if ($line -match '^([^=]+)=(.*)$') {
+              [Environment]::SetEnvironmentVariable($matches[1], $matches[2], "Process")
+            }
+          }
+          $buildDir = Join-Path $env:RUNNER_TEMP "c3build"
+          cmake -S . -B $buildDir -G Ninja -DVB6C3_ENABLE_LLVM=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
+          cmake --build $buildDir
+          if ($LASTEXITCODE -ne 0) { throw "cmake build failed" }
+          New-Item -ItemType Directory -Force -Path .build | Out-Null
+          Copy-Item (Join-Path $buildDir "C3.exe") .build\C3.exe -Force
+          $pdb = Join-Path $buildDir "C3.pdb"
+          if (Test-Path $pdb) { Copy-Item $pdb .build\C3.pdb -Force; Write-Host "PDB copied" } else { Write-Host "WARNING: no C3.pdb" }
+          & .build\C3.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "C3.exe smoke check failed" }
+
+      - name: Run emit with crash trace
+        continue-on-error: true
+        run: |
+          $env:C3_CRASH_TRACE = '1'
+          $cwd = (Get-Location).Path
+          $p = Start-Process -FilePath (Join-Path $cwd '.build\C3.exe') `
+                -ArgumentList 'tests/photodemon/PhotoDemon.vbp','--arch','x86','--emit-c' `
+                -RedirectStandardOutput (Join-Path $cwd '.build\pd_crash.out') `
+                -RedirectStandardError (Join-Path $cwd '.build\pd_crash.err') `
+                -NoNewWindow -PassThru
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          $done = $p.WaitForExit(900000)
+          $sw.Stop()
+          if (-not $done) { try { $p.Kill() } catch {} ; $code = 'timeout' }
+          else { $code = $p.ExitCode }
+          Write-Host "===== CRASH TRACE RESULT ====="
+          Write-Host "EXIT=$code  SECONDS=$([math]::Round($sw.Elapsed.TotalSeconds,1))"
+          Write-Host "PDB_PRESENT=$(Test-Path .build\C3.pdb)"
+          Write-Host "----- stderr -----"
+          Get-Content .build\pd_crash.err -ErrorAction SilentlyContinue
+          Write-Host "----- stdout (tail 20) -----"
+          Get-Content .build\pd_crash.out -ErrorAction SilentlyContinue | Select-Object -Last 20
+
+      - name: Upload crash trace
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: photodemon-crash-trace
+          path: |
+            .build/pd_crash.err
+            .build/pd_crash.out
+            .build/C3.pdb
+          if-no-files-found: warn
