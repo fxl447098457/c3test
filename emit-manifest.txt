@@ -1,7 +1,7 @@
-# c3-exe sha256=224983d9103b79e8e54d271c33d72eb34a8f4365a6145b687e8eedec56059440 size=9861632
+# c3-exe sha256=ebff276763a28e3d8d1f725414442e391d11c34811861af553e0eeec9c44b090 size=9861120
 # toolset pe-lnk=14.52 vs=18.12.12412.261 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervmadfh8
-# arch=x64 inputs=1191
-# tier: hermetic=1087 env=104
+# arch=x64 inputs=1192
+# tier: hermetic=1088 env=104
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
 # env=tests/b132_typedcom_local_scope/B132Typed.vbp :: createobject-progid
@@ -1230,6 +1230,7 @@ sha256=c209f8436130c8d98aa0430e830994b00009f4e44fb9693a28fb674ced17a49c ascii256
 sha256=bee6f3334d69823d0fe702cacfcb5bd96dab060fa2bad2a275dbe16536f47e00 ascii256=df31a8fb6e02e350ef2c4c3e46baade791dfeb0a893e7c726d733010283a005c rc=0 bytes=6728 tests/test_registry_settings.bas
 sha256=6c146609adfb50f2d5c3b13168798b3d93cd19a063d11f3abd003d4fe2bc2d36 ascii256=5be636b93394a658d13d6fd53ab0f276330a9708d941ac4e73e9978d82b32fed rc=0 bytes=4351 tests/test_replace.bas
 sha256=0628e0ec7906011a0e62ada25c21fd7537e51c9c5d1efb3391f378b08b62627c ascii256=f7cb69f8d8b1ea4c130ef37f82213cbec4c54617ba35ff8f4a6ae44d8979a305 rc=0 bytes=5728 tests/test_resume.bas
+sha256=8839b089c1443c0b7ed0d521e61388c8028336f13de9869cc4eb9eca2423e18d ascii256=4cbac2804c307495067ae5260aa5dd51e8f28467757edea295d2de88aa2edbb8 rc=0 bytes=4140 tests/test_rnd_shadow.bas
 sha256=7209655a72ac00f3bfa98609ab6cc2ecfefd22ff2af10948eb98f95c736412bc ascii256=7bee9c374b62b173682de81b54c32e55410722b369a2d28566ac01ae97f5465b rc=0 bytes=2590 tests/test_round_banker.bas
 sha256=6be9f87aceaf52aba2510775b65ac4d9e899bf551a075fb2c733983215b5761d ascii256=499c0141aa3dc7ddbd2b0e422bf30aa5c3cbf02a046015db7a8d1d98068559b7 rc=0 bytes=2283 tests/test_rtl_naked_changed.bas
 sha256=bf62f9b4877275030058719b33bd502c770d53d68fa1252b290df3bc04774dcb ascii256=2ec43974cd42769d992e1e3131b5fe866ccd770130acec5e95536db13a8ddfe1 rc=0 bytes=5385 tests/test_rtl.bas
