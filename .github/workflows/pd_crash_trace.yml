@@ -12,6 +12,7 @@ on:
     branches: [probe/crash-trace]
     paths:
       - '.github/workflows/pd_crash_trace.yml'
+      - 'tests/_crash_probe/**'
 
 jobs:
   crash:
@@ -53,23 +54,25 @@ jobs:
         run: |
           $env:C3_CRASH_TRACE = '1'
           $cwd = (Get-Location).Path
-          $p = Start-Process -FilePath (Join-Path $cwd '.build\C3.exe') `
-                -ArgumentList 'tests/photodemon/PhotoDemon.vbp','--arch','x86','--emit-c' `
-                -RedirectStandardOutput (Join-Path $cwd '.build\pd_crash.out') `
-                -RedirectStandardError (Join-Path $cwd '.build\pd_crash.err') `
-                -NoNewWindow -PassThru
-          $sw = [Diagnostics.Stopwatch]::StartNew()
-          $done = $p.WaitForExit(900000)
-          $sw.Stop()
-          if (-not $done) { try { $p.Kill() } catch {} ; $code = 'timeout' }
-          else { $code = $p.ExitCode }
-          Write-Host "===== CRASH TRACE RESULT ====="
-          Write-Host "EXIT=$code  SECONDS=$([math]::Round($sw.Elapsed.TotalSeconds,1))"
+          function Run-C3([string]$label, [string[]]$c3args) {
+            $out = ".build\$label.out"; $err = ".build\$label.err"
+            $p = Start-Process -FilePath (Join-Path $cwd '.build\C3.exe') `
+                  -ArgumentList $c3args `
+                  -RedirectStandardOutput $out -RedirectStandardError $err `
+                  -NoNewWindow -PassThru
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $done = $p.WaitForExit(120000)
+            $sw.Stop()
+            if (-not $done) { try { $p.Kill() } catch {} ; $code = 'timeout' } else { $code = $p.ExitCode }
+            Write-Host "===== $label EXIT=$code SECONDS=$([math]::Round($sw.Elapsed.TotalSeconds,1)) ====="
+            Get-Content $err -ErrorAction SilentlyContinue | Select-Object -First 40
+            Get-Content $out -ErrorAction SilentlyContinue | Select-Object -Last 5
+          }
           Write-Host "PDB_PRESENT=$(Test-Path .build\C3.pdb)"
-          Write-Host "----- stderr -----"
-          Get-Content .build\pd_crash.err -ErrorAction SilentlyContinue
-          Write-Host "----- stdout (tail 20) -----"
-          Get-Content .build\pd_crash.out -ErrorAction SilentlyContinue | Select-Object -Last 20
+          Run-C3 'pd' @('tests/photodemon/PhotoDemon.vbp','--arch','x86','--emit-c')
+          Get-ChildItem tests\_crash_probe\*.bas | ForEach-Object {
+            Run-C3 $_.BaseName @($_.FullName,'--arch','x86','--emit-c','--output-dir',".build\out_$($_.BaseName)")
+          }
 
       - name: Upload crash trace
         if: always()
