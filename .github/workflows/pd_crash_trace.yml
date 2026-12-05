@@ -6,6 +6,12 @@ name: PhotoDemon crash trace
 
 on:
   workflow_dispatch:
+  # 首次靠 push 把 workflow 注册进 Actions（gh workflow run 按名字解析时
+  # 只认默认分支上已注册的 workflow）；之后文件不变，别的 push 不会触发。
+  push:
+    branches: [probe/crash-trace]
+    paths:
+      - '.github/workflows/pd_crash_trace.yml'
 
 jobs:
   crash:
