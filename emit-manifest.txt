@@ -1,7 +1,7 @@
-# c3-exe sha256=0c7101bf6cb7c4dde2934943b7744d0e5b52c0b2f0509879fd9ad0860b7ac7a7 size=9850368
+# c3-exe sha256=9ba3e7ea4ba550aa64a02e826d95fc2bf63374a8cfdf9d390153eeb6aa542b10 size=9896960
 # toolset pe-lnk=14.52 vs=18.12.12412.261 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervmadfh8
-# arch=x64 inputs=1233
-# tier: hermetic=1124 env=109
+# arch=x64 inputs=1234
+# tier: hermetic=1125 env=109
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -709,6 +709,7 @@ sha256=e5c4fb9ea53015a0bb401190b2b368b6a5a37e2a95d39977a1868eba52ba6c48 ascii256
 sha256=88c27e5753d81f06135d188d360ae6ff880bc43273529e1fa892d64769c42b8f ascii256=45ee3e4c2db2e1b713a5313eddbde05e8ef92d1ffdbecb0a0e96ea2461329b09 rc=0 bytes=9708 tests/b643_variant_string_num_compare/M.bas
 sha256=60251d42aabbca71d2755bbc66fd2ccc448002b0952445cf94c0c02225d10cf1 ascii256=7ae79a96535c87d834caebfd15f6a9c1d5f036d0e3b2b6d4d6d3a8bd644dcdad rc=0 bytes=5630 tests/b645_variant_member_chain/B645.vbp
 sha256=fd1c783ebfea092c90fce39232fc9a42de0287e09c5520e2bc4c060f7b53d52b ascii256=7ae79a96535c87d834caebfd15f6a9c1d5f036d0e3b2b6d4d6d3a8bd644dcdad rc=0 bytes=5479 tests/b645_variant_member_chain/M.bas
+sha256=65f80beb0d35f690bb5635ac00d5a6c3d0f9874abe79d0b15c6233f4867f3d91 ascii256=750ec05128d5b76ef843b18872c87ce7809e7c8cc2662af5beb849fd16251c02 rc=0 bytes=12163 tests/b646_list_additem_variant/B646.vbp
 sha256=38277b01d10f6f284926646f213ca532ef1c0355bb691a40b2a0a237d6f3ec71 ascii256=e753c14347ee5fc59bfe7110d856c9ec8fdd78592365e514a123e6393cf8024e rc=0 bytes=3180 tests/b646_with_paren_binop/B646.vbp
 sha256=778b642420d9ee7decbb330254f79cc25eca3c98847d7cef223b5e29bb94831d ascii256=e753c14347ee5fc59bfe7110d856c9ec8fdd78592365e514a123e6393cf8024e rc=0 bytes=3029 tests/b646_with_paren_binop/B646Main.bas
 sha256=2e348735e68d427be365354b5bc4d1e742ee045e5a9ec622dd23cab764b3edcb ascii256=893ca67bd7f263f75e2d403596987cfb14c9b474e24facf20c45bf387a0a93df rc=0 bytes=10696 tests/b647_xform_arr_count/B647.vbp
