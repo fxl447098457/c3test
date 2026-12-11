@@ -1408,11 +1408,26 @@ std::string CCodeGen::ivrefViewSetterCallExpr(const std::string& objExpr, const 
 // (#448 的形①) 也要同一条腿；留在站点里就会长出第二个答案。
 // 计数口径不变: QI 成功即已 AddRef (失败得 NULL = Nothing)，旧值当场 Release。
 // 账 #305 第二百零三刀 (1): 从 cgen_setlet_set_prop.inc 的 B05 那一臂提出来的唯一主人。
+// 账 #305 第三百五十五刀: B05 那几条注释把「带内联注释的目标表达式」原样塞进 `/* ... */`,
+// 而目标串自带 `/* udt objfield ... */` —— 内层 `*/` 会提前闭合外层注释, 把后半截泄成代码
+// (真 ComCtlsDemo ListView.c:9791 C2065 `refcounted`)。拼进块注释前先剥掉串里的注释定界符;
+// 目标在**代码行**里 (非注释) 仍原样发 (那是合法 C)。纯机械文本处理, 与任何类型/符号权威无关。
+static std::string c3cmtInner(const std::string& s) {
+    std::string o;
+    o.reserve(s.size());
+    for (size_t i = 0; i < s.size();) {
+        if (i + 1 < s.size() && s[i] == '/' && s[i + 1] == '*') { i += 2; continue; }
+        if (i + 1 < s.size() && s[i] == '*' && s[i + 1] == '/') { i += 2; continue; }
+        o.push_back(s[i++]);
+    }
+    return o;
+}
+
 void CCodeGen::emitIvrefRefSet(const std::string& target, const std::string& ifaceName,
                                const std::string& ivPtr, bool skipAddRef) {
     const std::string ivCType = "vb6_ivref_" + cIdent(ifaceName) + "*";
     const std::string ivOld = "__ivold" + std::to_string(ivrefSetSeq_++);
-    c_.emitLine("{  /* tB Interface B05: Set " + target + " (refcounted) */");
+    c_.emitLine("{  /* tB Interface B05: Set " + c3cmtInner(target) + " (refcounted) */");
     c_.indent();
     c_.emitLine(ivCType + " " + ivOld + " = " + target + ";");
     c_.emitLine(target + " = " + ivPtr + ";");

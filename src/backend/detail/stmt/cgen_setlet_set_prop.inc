@@ -4,6 +4,19 @@
 
     if (!node.target || !node.value) return;
 
+    // 账 #305 第三百五十五刀: 见 cgen_iface_vtbl.cpp 的 c3cmtInner 注释 —— B05 注释拼块时
+    // 先剥目标串里的注释定界符, 否则内层 `*/` 提前闭合外层块注释 (代码行不用它)。
+    auto c3cmt = [](const std::string& s) {
+        std::string o;
+        o.reserve(s.size());
+        for (size_t i = 0; i < s.size();) {
+            if (i + 1 < s.size() && s[i] == '/' && s[i + 1] == '*') { i += 2; continue; }
+            if (i + 1 < s.size() && s[i] == '*' && s[i + 1] == '/') { i += 2; continue; }
+            o.push_back(s[i++]);
+        }
+        return o;
+    };
+
     // ai/022 B09c: `Set MyBase.<属性> = obj` —— 目标侧走基类面上的 Property Set。
     // 实测改码前发的是 `vb6_T9Base_prop_set_Peer(MyBase, me);  /* Set Property */` —— 函数名
     // 那条通路本来就查对了, 错的只是**接收者**: `MyBase` 被当裸标识符发出去 → C2065 未声明。
@@ -1024,7 +1037,7 @@
                     // 计数口径照 B05 兄弟分支: 存旧值 → 覆盖 → AddRef 新 → Release 旧。
                     const std::string ivCType215 = "vb6_ivref_" + cIdent(v->name) + "*";
                     const std::string ivOld215 = "__ivold" + std::to_string(ivrefSetSeq_++);
-                    c_.emitLine("{  /* tB Interface B05: Set " + target +
+                    c_.emitLine("{  /* tB Interface B05: Set " + c3cmt(target) +
                                 " = PtrToObj/ObjPtr 往返 (Fix 215) */");
                     c_.indent();
                     c_.emitLine(ivCType215 + " " + ivOld215 + " = " + target + ";");
@@ -1102,7 +1115,7 @@
                         const std::string ivOld215  = "__ivold" + std::to_string(ivrefSetSeq_);
                         const std::string ivTmp215  = "__ivtmp" + std::to_string(ivrefSetSeq_);
                         ivrefSetSeq_++;
-                        c_.emitLine("{  /* tB Interface B05: Set " + target + " = <" + ivCls215 +
+                        c_.emitLine("{  /* tB Interface B05: Set " + c3cmt(target) + " = <" + ivCls215 +
                                     " 实例> (Fix 215b: 取 __iv_ 槽) */");
                         c_.indent();
                         c_.emitLine(ivCType215 + " " + ivOld215 + " = " + target + ";");
