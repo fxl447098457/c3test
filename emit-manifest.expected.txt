@@ -1409,7 +1409,7 @@ sha256=1ba720b4b190c3c4d35a58e81fda97eda6fe81ae1f4386b106d79904891a3266 ascii256
 sha256=ce56573ccf80a49deca89c8b9b2f5cbd736b34a6a2489e90f174a039ce343bd8 ascii256=02ae99d826c8b00665d575fd2a2210a3f3627498f7f933572132df9133e6ac48 rc=0 bytes=2184 tests/b781_iif_udt_string_field/Mod781.bas
 sha256=07a447d224b5e8a38c408c5a3ff83329c94f9047d9b578cb993ab67c8fb00801 ascii256=2f358bb6b0d0dfd1d19e82fb3b7ec725e88674fe4441e086ab6aa429b7f189a1 rc=0 bytes=3121 tests/b782_nothing_variant_dispatch/B782.vbp
 sha256=2fb2c42b681648b34c8a75a0158d1d2aea800c661ff667660de290bbaeb44a77 ascii256=2f358bb6b0d0dfd1d19e82fb3b7ec725e88674fe4441e086ab6aa429b7f189a1 rc=0 bytes=2970 tests/b782_nothing_variant_dispatch/Mod782.bas
-sha256=2e8a64f5d95eeca553659851865ec1d656929d31b0e9b7829e4831333d50afac ascii256=be9765400b51399fc2a5317510d66e384d628bcabfdc768a70479da6391d16ca rc=0 bytes=7971 tests/b783_button_style_propget/B783.vbp
+sha256=6697beb56d25297342759c558b02525c41eb17a091decbef88f239e71aa8f082 ascii256=b21c5c4f002cd794679a109eb73060cf57d173568533cf1c6c98a57776ddcb21 rc=0 bytes=7911 tests/b783_button_style_propget/B783.vbp
 # 2026-12-07: tests/b694_timer_objptr (top-level forms need the hidden ThunderMain owner) new input;
 #   RTL-only change (vb6forms.c): CreateWindowExW owner = ThunderRT6Main, so
 #   GetWindow(Forms(0).hWnd, GW_OWNER) != 0 (PhotoDemon pdTimer / pdThunderMain).
