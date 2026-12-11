@@ -181,3 +181,22 @@ dev 源码零改动, 仅本探针文档; 会话建议在新线程执行修复 (�
 **关键判读**: #3 UpDown 与 #5 LvwListItem 是 b778 (多套 unbox) 的**反方向** —— "VARIANT 结果赋/传给具体槽却漏 unbox/unwrap"。b778 的 fix 是**窄闸** (只在具体 `_prop_get_` + memberReturnTypes 非 Variant 时改判), 故 **不影响** 这 5 处 (已实测确认)。#3/.#5 的 naive 复现翻车模式与探针此前 4 次 (b771~775) 完全一致 ⇒ **必须先能真触发再改 cgen, 勿盲改宽 coercion** (blast radius 波及全语料所有 Variant→具体实参转换)。
 
 **推进顺序建议**: (1) ListView ivref 头序 (#1, 最机械, 8 错) → (2) PPCoolBarBands shadow 字段档 (#2) → (3) 用 b778 的在位插桩技法逐个攻 #3/#4/#5 → 每刀全绿后逐 TU split-compile 归零 → 最终 ComCtlsDemo 从 `vbp_fixtures_unregistered.txt` 升 `Test-VbpBuild`。账本行 (ai/C3_FIX_HANDOFF.md) 待各刀 GA 绿后按 账/刀号补 (b778 那刀的账本行仍待补, 见交接对话)。
+
+## 第353刀 (b778) 已收线; 账本已补 (commit `fec568fc`, 账 #305 第353刀)
+
+b778 四处齐备: 代码 `ba8b8edd` → bless `1705fd13` → 探针 `a20ea442` → 账本 `fec568fc`。GA 全绿。
+
+## 第354刀 (ListView ivref 头序) 首轮尝试 = 负结果 + 落点已钉死 (2026-12-11, src 已回退, 未提交)
+
+**已证**: UDT 字段 `pvData As ISubclass` 的类型串**确实**经 `cgen_base_type.cpp:738` 的 `ivrefCType` 分支产出 `vb6_ivref_ISubclass*` —— 在该分支把接口名登记进新集合 `usedIvrefTypes_` (加成员 + `ivrefNameOfCType(ivType)`), **集合能填上 ISubclass** (17:24 那版 exe 在头里印出了我加的 `typedef struct vb6_ivref_ISubclass ...;`)。
+
+**但改在 epilogue 里"提到 UDT 前"无效, C2061 仍在**: 真产物 ListView.h 结构 = [顶部 include (5–11)] → [第一段 UDT 定义, `#ifndef VB6_TYPE_LVINSERTGROUPSORTED_DEFINED` @158, 字段 @162] → … → [emitIfaceContractTypedefs 的 ivref typedef @566] → [我的 ivref 前向声明块 @730] → [第二段 VB6_TYPE @733 …]。`header_.find("#ifndef VB6_TYPE_")` 命中的是 **@733**, 不是 @158 —— 因为 **第一段 UDT 定义 (12–~728) 是 driver 的 `udtDefs_` 注入的, 不在模块 h_/epilogue 可见流里**。
+
+**根因层**: `udtDefs_` (cgen_state.inc:661, §G1b 注) = "由 **driver 汇总成工程级表, 再按依赖序注入每个 .h 的顶部**"。`emitIfaceContractTypedefs()` (cgen_base_generate_header_open.inc:63) 发的 ivref 落进 h_ (→ 566), 而 driver 的 udtDefs_ 注入落在那**之上** (→ 12) → 引用 ivref 的 UDT 早于 ivref 前向声明 → C2061。**epilogue 层够不着那段**, 所以挪锚点治不了。
+
+**下一轮落点 (正确层, 尚未动)**:
+- 甲 首选: 在 driver 把 `udtDefs_` 注入 .h 顶部那一站, 一并把"被这些 UDT 字段引用的接口的 ivref 前向声明"注入到它们**之前** (与 udtDefs_ 的依赖序同处, 找 driver 里写 .h 顶部 / 消费 udtDefs_ 的那个函数, 非 backend epilogue)。
+- 乙 或在 `udtDefs_` 记录里带上"本 UDT 引用了哪些 ivref 接口名", 注入顶部时先铺 ivref typedef。
+- 丙 naive 最小复现仍失败 (2-module cls `Implements`+`Private Type f As Iface` 不复现) —— 触发依赖 driver 侧 udtDefs_ 工程级汇总 + 该接口是**别的模块/命名空间** (ISubclass) + 多 Implements; 拿真 ComCtlsDemo 在位验 (emit 后直接 grep ListView.h 顺序) 比造最小靶更可靠。
+
+**构建坑 (记进 c3-build-test-hazards 口径)**: 给 `CCodeGen` **加成员** (usedIvrefTypes_) 改变类布局 —— 只清 `vb6c3-cgen` 的 PCH 不够! 共 **4 个目标** (`c3` / `vb6c3-cgen` / `vb6c3-core` / `vb6c3-ir`) 都把 CCodeGen 编进各自 obj/PCH, 混旧/新布局 → 编译器自身 ICE (`0xC0000005`, 或 `xmemory(154) Assertion failed: invalid argument`, trivial .bas 都崩) → **必须删整个 `.build` 全量重编**才对齐。且 `.inc` 改动 ninja 未必重编宿主 `.cpp` → 保险起见 `touch cgen_base.cpp` 再 build。
