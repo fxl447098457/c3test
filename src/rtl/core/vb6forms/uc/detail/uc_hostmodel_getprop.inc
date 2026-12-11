@@ -382,6 +382,12 @@
         GetWindowTextW((HWND)obj, wbuf, 511);
         vb6_ho_setVariantBstr(out, vb6_BSTR_FromStr(wbuf)); return 1;
     }
+    /* 第362刀: Button/CheckBox/OptionButton 的 **Style** 属性 (0=Standard, 1=Graphical)。
+       SetupVisualStylesFixes 遍历控件时晚绑定读 `.Style`——以前落 438。
+       答案与强类型路径同一主人 (vb6_GetButtonStyle / vb6forms_widget_prop.c)。 */
+    if (_wcsicmp(name, L"Style") == 0) {
+        vb6_ho_setVariantLong(out, vb6_GetButtonStyle(obj)); return 1;
+    }
     /* 第三百六十一刀: 交叉窗体读字体标量 —— `Form2.Label1.FontSize` 以前整条落 438。
        探针 `.temp/probe_fontx/f2`（Form1 里 `Load Form2` 后读 `Form2.Label1.FontSize`）:
          `[C3_HOST_438 #1] site=GetProp name="FontSize" obj=0016052C isWin=1 cls=Static parent=VB6_Form_Form2`
