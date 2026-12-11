@@ -299,6 +299,19 @@
         for (const auto& c : comIfaceNames) {
             pre += "typedef struct vb6_ComIface_" + c + " vb6_ComIface_" + c + ";\n";
         }
+        // 账 #305 第354刀: 与 vb6_cls_ / vb6_ComIface_ **同一件事、同一站** —— UDT 字段
+        // 可以声明成**新式接口视图** (`Private Type LVINSERTGROUPSORTED: pvData As ISubclass`
+        // ⇒ C 侧 `vb6_ivref_ISubclass*`)。那一族的 ivref typedef 由后端 emitIfaceContractTypedefs
+        // 发 (header_open:63), 但它落进模块 h_ 流、位置在本 UDT 注入块**之后** (真 ComCtlsDemo
+        // ListView.h: UDT @160 vs ivref typedef @566) ⇒ 字段类型名当未声明标识符 ⇒ cl C2061
+        // → 整 struct 崩 → 级联 C2079/C2037/C2065/C2223。修法照 §56.41: 在注入块前补 ivref 前向
+        // typedef (C11 允许同类型 typedef 重声明 ⇒ 与后端那批不冲突)。只影响「UDT 块真提到
+        // vb6_ivref_*」的那几张头, 别头发码形状一字不动。
+        std::set<std::string> ivrefNames;
+        collectTokens(block, "vb6_ivref_", ivrefNames);
+        for (const auto& c : ivrefNames) {
+            pre += "typedef struct vb6_ivref_" + c + " vb6_ivref_" + c + ";\n";
+        }
         size_t insertAt = hdr.find('\n', incPos);
         if (insertAt == std::string::npos) insertAt = incPos + std::strlen("#include \"vb6rtl.h\"");
         else insertAt += 1;
