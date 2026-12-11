@@ -323,3 +323,29 @@ IIf(x=2,True,False), f)`): 旧编译器发裸 `handler, x, vb6_IIfVariant(` (活
 下轮先取 PPCoolBarBands.c 四条 error 的逐行现场 + 对应 VB 源，判是"单处选路"还是"多因"，
 再决定是否需要真语料在位插桩 (前几刀证明 naive 夹具对 UC 相关形易翻车, 但纯 shadow 字段/算子档
 也许能最小复现 —— 先试夹具, 不行再插桩)。
+
+
+## 第359刀 已修复 (2026-12-11) —— IIf 选中支是 UDT String 字段读时误落 IIfDouble 档 (b781)
+
+**里程碑**: ComCtlsDemo 全项目编译通过, 产出 ComCtlsDemo.exe (~4.67MB), exit=0, 零 c3-error.log。
+b778 + 354 + 355 + 356 + 357 + 358 + 359 总收口 —— ComCtlsDemo 从"多簇编译阻塞"到整链打通。
+
+owner: cgen_expr_call_builtin_pre.inc 的 IIf 档选择。isBstrResult (纯文本前缀名单, line 165) 认不出
+「UDT 的 String 字段读」(发码 VB6_SA_AT(vb6_type_..., ..., i).Key, 尾随成员点 != VB6_SA_AT(BSTR,) 形),
+于是 IIf(cond, <UDT串字段>, vbNullString) 两支都没判成 BSTR, 坠到 `.find('.')!=npos` 支 (把成员点
+当小数点) -> vb6_IIfDouble -> BSTR 喂 double 形参 -> C2440。真语料 PPCoolBarBands.pag:608
+`.Bands.Add(i, IIf(i <> CurrIndex, PropShadowBands(i).Key, vbNullString), ...)` -> c:426/513 各 2 条。
+
+修法: 给 BSTR 判定补 AST 声明档 iifArgIsStr = inferExprType(操作数)==Vb6Type::String, 并入 iifBstrAny
+与主分派。两支任一静态 String 就落 vb6_IIfBSTR (同口径更准), 未动 '.'->IIfDouble 支, 纯浮点逐字节不变。
+代码刀见 fix(cgen) b781 提交。夹具 b781 (Mod781 UDT SH781{Key As String} + s=IIf(1<>2,a(1).Key,vbNullString)):
+旧编译器 vb6_IIfDouble 真编 rc=1/3 C2440; 新编译器 vb6_IIfBSTR rc=0 + 运行打印 B781-K-DONE。
+Test-Vbp b781_iif_udt_string_field (端到端, 既锁编过又锁运行值)。
+
+## ComCtlsDemo 全清后的下一步 (可选)
+- **bless**: 357/358/359 各带新夹具 (b779/b780/b781), emit-manifest 门会多出这些行; ComCtlsDemo.vbp 自身 emit 也变。
+  按 b778 流程: 等 CI 出 ci/emit-manifest 权威清单后 scripts/rebless_emit_manifest.ps1 -Bless 登记, 视用户确认。
+- **账本**: 账 #305 第357/358/359刀 行待各自 GA 全绿后补。
+- **提级候选**: ComCtlsDemo 现已能整链编过 + 出 exe —— 原探针"不能提升到 Test-VbpBuild"的编译阻塞理由已消除。
+  若要让 ComCtlsDemo 常驻回归门, 可评估加一条 Test-VbpBuild (注意它依赖本机注册表/控件, 可能属 env 档, 需判 hermetic)。
+- 序列: post-b778 19/5TU -> 354:12 -> 355:8 -> 356:7 -> 357:5 -> 358:4 -> **359:0 (整链通过)**。
