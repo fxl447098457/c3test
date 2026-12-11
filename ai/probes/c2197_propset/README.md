@@ -162,3 +162,22 @@ UC 的 `Property Get X As Long` 在 **成员/类型视图**里被判 Variant, �
  5. 逐 TU split-compile 归零 → ComCtlsDemo 从 vbp_fixtures_unregistered.txt 提升到 Test-VbpBuild。
  6. 顺带清 ListView 两个独立项: vb6_ivref_ISubclass (Implements 接口 ref typedef 未 emit)、LVINSERTGROUPSORTED 未定义。
 dev 源码零改动, 仅本探针文档; 会话建议在新线程执行修复 (用户已同意另开会话)。
+
+
+## ★ b778 已落地 + post-b778 ComCtlsDemo 实测清单 (2026-12-11, GA 全绿后)
+
+**b778 (提交 `ba8b8edd` + bless `1705fd13`, github/dev, GA 22/22 全绿)**: 落 "◆◆◆ 最终修复规格" 的单一权威修法 —— `isDefinitelyVariantExpr` 的 MemberAccess-on-UC 分支 (cgen_util_type.cpp) 坠到 `lookupModule(裸成员名)` 碰撞兜底之前, 用 emit 侧同一张 `knownUserControlCtrlVars_` 解析接收者类; 仅当"接收者是 form 上 UC 控件 + 成员解析到具体 `_prop_get_` (含 `_prop_get_` 闸) + `memberReturnTypes` 确登记为非 Variant"三闸齐备才定案 false (答非 Variant), 明写 Variant 仍维持原判。**MainForm.c:1970 那簇 (`vb6_VariantToLong(int32 getter)` C2440) 实测归零**: dev 全量 emit 比对 ComCtlsDemo 仅目标 1 行变化 (-19 字节 = 删 `vb6_VariantToLong(` + 一个 `)`); 新夹具 `tests/b778_uc_prop_get_scalar_no_unbox` 实测 —— 旧编译器产坏 wrap、新编译器直传, 活靶可锁。
+
+**post-b778 真编译实测** (`C3 ComCtlsDemo.vbp --output-dir` 全量编译, x64, 当前 .build\C3.exe 15:34): exit=1, 剩 **19 条 `: error C` / 5 个 TU**。逐 TU 精确现场 + 复现结论 (均已白盒坐实, **非一刀可合**, 每刀 = fixture+宽 cgen+全 CI+bless, 照 b778 预算):
+
+| # | TU:现场 | 机制 (方向) | naive 最小复现结论 | 建议 |
+|---|---|---|---|---|
+| 1 | ListView.c/.h 首错 C2061 `vb6_ivref_ISubclass` @ ListView.h:162 (UDT `vb6_type_LVINSERTGROUPSORTED` 字段 `pvData As ISubclass`); 级联 C2079/C2037/C2065/C2223 (整 struct 解析崩) | **缺**: UDT 之前未前向声明该 Implements-接口的 ivref typedef | ✗ 2-module `.cls`+`Private Type f As Iface` **复现不出** (line 56 已正确前向声明) ⇒ 真触发 = 项目级 .h include 顺序 (ISubclass 来自别模块 + 多 `Implements` 并存) | 头文件发码顺序; 8/19 错误在此。**下一刀首选** (最机械, 但需真语料在位) |
+| 2 | PPCoolBarBands.c:426/513 C2440 BSTR→double & void*→double (`vb6_IIfDouble(…, VB6_SA_AT(vb6_type_ShadowBandStruct,…).Key, NULL)`) | shadow 结构字段 `.Key` (BSTR) 被当 Double 传 IIfDouble 目标 → 类型视图混淆 | 未测 (需 With-shadow 结构) | 独立; shadow 字段类型档 vs 目标档 |
+| 3 | UpDown.c:2506 C2440 `vb6_VARIANT`→`const wchar_t *` (`vb6_StrCmpL(vb6_LeftV(VarValue,2), L"0x")`) | **缺**: 返回 VARIANT 的 builtin 结果传给"收 BSTR 的实参"漏 unbox (`vb6_CStr`/`VariantToString`) | ✗ `.bas` 三版 (形参 Variant / 局部 Dim Variant / `CallByName`+`On Error`) **全部正确包** `vb6_CStr(vb6_VariantFromValue(vb6_LeftV(...)))` ⇒ 漏包只在 UC 控件上下文/类型 provenance 下发生 | 需真语料在位插桩 (b778 §"复现配方" 那技: throwaway 分支打印 coercion 判据) |
+| 4 | VListBox.c:4061 C2440 `vb6_VARIANT`→`int16_t` (UC 事件 `onFindVirtualItem(…, vb6_IIfVariant(…), &Result)`) | UC 事件回调实参档: Variant 传入 header 记 int16 的槽 (事件签名 emit) | 未测 (UC 事件) | UC 事件签名族, 独立 |
+| 5 | LvwListItem.c:791/798 C2440 `vb6_VARIANT`→`vb6_cls_LvwGroup *` (`vb6_LvwGroup_prop_get_Header(Value:VARIANT)`) | 对象返回属性: Variant 实参传入期望 `vb6_cls_LvwGroup*` 的 getter (缺 unwrap) | 未测 | 对象属性实参档, 独立 |
+
+**关键判读**: #3 UpDown 与 #5 LvwListItem 是 b778 (多套 unbox) 的**反方向** —— "VARIANT 结果赋/传给具体槽却漏 unbox/unwrap"。b778 的 fix 是**窄闸** (只在具体 `_prop_get_` + memberReturnTypes 非 Variant 时改判), 故 **不影响** 这 5 处 (已实测确认)。#3/.#5 的 naive 复现翻车模式与探针此前 4 次 (b771~775) 完全一致 ⇒ **必须先能真触发再改 cgen, 勿盲改宽 coercion** (blast radius 波及全语料所有 Variant→具体实参转换)。
+
+**推进顺序建议**: (1) ListView ivref 头序 (#1, 最机械, 8 错) → (2) PPCoolBarBands shadow 字段档 (#2) → (3) 用 b778 的在位插桩技法逐个攻 #3/#4/#5 → 每刀全绿后逐 TU split-compile 归零 → 最终 ComCtlsDemo 从 `vbp_fixtures_unregistered.txt` 升 `Test-VbpBuild`。账本行 (ai/C3_FIX_HANDOFF.md) 待各刀 GA 绿后按 账/刀号补 (b778 那刀的账本行仍待补, 见交接对话)。
