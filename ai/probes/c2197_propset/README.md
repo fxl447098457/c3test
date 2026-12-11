@@ -294,3 +294,32 @@ for (const auto& c : ivrefNames) {
 - **效果**: ComCtlsDemo error-C 7 -> 5 (LvwListItem 归零; 仅余 PPCoolBarBands 4 / VListBox 1)。
 
 **探针订正**: 前文把 357 归入 "VARIANT->具体实参缺 unbox" (356) 与后文"机制未明的 miscompile" (7f79dfa4) 都不准确 —— 它是 knownClassVars_ 形参跨过程泄漏 (状态生命周期 bug), 与多套/漏套 unbox、B05 注释嵌套、ivref 头序是不同族。这也解释为何它比 UpDown 那档更容易最小复现 (纯状态泄漏, 非 provenance 敏感 coercion)。
+
+
+## 第358刀 已修复 (2026-12-11) —— UC 事件标量形参收到 VARIANT 实参未 unbox (b780)
+
+owner: cgen_com_events.cpp visit(RaiseEventStmt&) 的 EXE 内部回调分发段。事件形参原本只做
+四档收敛 (VARIANT/BSTR/vb6_cls_/vb6_ComCall)。真语料 VListBox.ctl:2097 `RaiseEvent
+FindVirtualItem(..., IIf(...), Result)` —— VB6 的 IIf 恒返回 Variant，传给事件声明
+(line 121) 的 `Partial As Boolean` (C int16_t)，旧发码直塞 vb6_VARIANT → VListBox.c:4061
+C2440。
+
+修法: 同 Fix 084k/228 口径, 新增 else-if 支, 闸=「形参声明为标量 Vb6Type ∧ isVariantSlot(实参)」。
+那一格当前必 C2440 ⇒ 只可能坏→好。Boolean/Integer 同为 int16_t (cgen_base_type.cpp:46/30) ⇒
+按 typeSys_.resolveTypeName 取声明档分派 unbox。代码刀见本刀 fix(cgen) b780 提交。
+
+夹具 b780 (UC358: `Event Ev(a As Long, b As Boolean, ByRef c As Long)` + `RaiseEvent Ev(x,
+IIf(x=2,True,False), f)`): 旧编译器发裸 `handler, x, vb6_IIfVariant(` (活靶), 新编译器发
+`vb6_VariantToBool(vb6_IIfVariant(`。Test-CodegenNote uc_event_variant_scalar_param_shape。
+
+**ComCtlsDemo 现状 (358 后)**: error-C **4** / **1 TU**: PPCoolBarBands.c (4)。
+进度: post-b778 19/5TU → 354→12 → 355→8 → 356→7 → 357→5 → **358→4**。
+
+## 第359刀 —— 唯一剩簇: PPCoolBarBands shadow 结构字段类型视图 vs Double 目标
+
+真产物精确现场 (Read, 前几轮已取): `vb6_IIfDouble(…, <ShadowBandStruct>.Key /*BSTR 字段*/, NULL)`
+之类 —— shadow 结构字段按 BSTR/void* 视图发出，但目标槽要 double (vb6_IIfDouble 实参档)。
+与 356/357/358 都不同族: 不是"实参缺 unbox"也不是"状态泄漏"，是**字段类型档与目标算子档不同源**。
+下轮先取 PPCoolBarBands.c 四条 error 的逐行现场 + 对应 VB 源，判是"单处选路"还是"多因"，
+再决定是否需要真语料在位插桩 (前几刀证明 naive 夹具对 UC 相关形易翻车, 但纯 shadow 字段/算子档
+也许能最小复现 —— 先试夹具, 不行再插桩)。
