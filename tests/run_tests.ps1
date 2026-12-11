@@ -8124,6 +8124,13 @@ Test-Vbp 'b656_lenb_div_string_x86' "$Tests\b656_lenb_div_string\B656.vbp" $b656
 Test-CodegenNote "ubound_udt_varr_field_shape" @("$Tests\b657_ubound_udt_varr\B657.vbp") @(
     "vb6_UBound(h.Items, 1)") @(
     "vb6_VariantToSafeArray1DStrict(h.Items")
+# b778 (ComCtlsDemo OLEDraggedItem cluster): a form-placed UserControl property whose
+# concrete getter returns int32 must NOT be inferred as Variant just because a same-named
+# class-returning property collides in the module symbol table (lookupModule by bare name).
+# Before the fix, the Let wrapped it as vb6_VariantToLong(int32) -> cl C2440.
+Test-CodegenNote "uc_prop_get_scalar_no_unbox_shape" @("$Tests\b778_uc_prop_get_scalar_no_unbox\B778.vbp") @(
+    "i = vb6_UcS_prop_get_P(") @(
+    "vb6_VariantToLong(vb6_UcS_prop_get_P")
 # 账 §56.59 桶 E: 晚绑定读参与算术后，作 ByVal Variant / ParamArray 实参 ——
 # 旧发码把「推断成 Variant」当「C 值就是槽」做聚合提升，ParamArray 打包又按文本里的
 # `L"Count"` 猜成 BSTR（PhotoDemon cFileDialogVista 1256/1261 C2440）。

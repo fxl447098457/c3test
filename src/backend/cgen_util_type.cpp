@@ -1244,9 +1244,33 @@ bool CCodeGen::isDefinitelyVariantExpr(Expr& expr, bool* isArrOut) const {
             // BSTR/double/int32_t 形参 ⇒ C2440 (PhotoDemon Evaluator.c 474/494/514、
             // pdSpinner.c 919、TextSupport.c 357/370/386/398、toolpanel_TextBasic.c 1811)。
             if (ma.object) {
-                const std::string clsVar = inferClassTypeOfExpr(*ma.object);
-                if (!clsVar.empty() && classMemberMethodReturnsVariant(clsVar, ma.memberName)) {
-                    return true;
+                // 探针 ai/probes/c2197_propset (ComCtlsDemo OLEDraggedItem): form 上放置的
+                // **UserControl 控件**的属性读 —— 类型视图必须与发码同源。emit 侧 (cgen_expr_member_form_builtin.inc:621 → emitUcInstanceMemberExpr)
+                // 按 knownUserControlCtrlVars_ 解出**具体 _prop_get_** (返回 int32/int16/BSTR/类指针);
+                // 但 inferClassTypeOfExpr **不查那张表** ⇒ 上面两条类感知块都跳过 ⇒ 落到下面
+                // symTab_.lookupModule(裸成员名) 兜底。ComCtlsDemo 里五个 UC 同名 `OLEDraggedItem`
+                // (ListBoxW/VListBox=Long, ListView/TreeView/ImageCombo=类指针): 兜底命中碰撞到的
+                // 对象返回符号 → 误判 Variant → 赋值套 vb6_VariantToLong(int32) C2440。
+                // 修法: 接收者是 UC 控件名时, 用同一张 knownUserControlCtrlVars_ 解析类; 若该成员
+                // 确解析到**具体 _prop_get_** 且 memberReturnTypes 已登记, 按其声明返回档定案, 不再下坠。
+                std::string clsVar = inferClassTypeOfExpr(*ma.object);
+                if (clsVar.empty() && ma.object->kind == ASTNodeKind::IdentifierExpr) {
+                    const std::string ucLower =
+                        Symbol::toLower(static_cast<const IdentifierExpr&>(*ma.object).name);
+                    auto itUc = knownUserControlCtrlVars_.find(ucLower);
+                    if (itUc != knownUserControlCtrlVars_.end()) clsVar = itUc->second;
+                }
+                if (!clsVar.empty()) {
+                    bool retKnown = false;
+                    const bool retVar =
+                        classMemberMethodReturnsVariant(clsVar, ma.memberName, &retKnown);
+                    if (retVar) return true;   // 明写 Variant → 维持原判
+                    if (retKnown
+                        && resolveClassMemberCall(clsVar, ma.memberName)
+                               .find("_prop_get_") != std::string::npos) {
+                        // 具体 getter 交回的是**声明的标量/类指针**, 不是整只 vb6_VARIANT 槽
+                        return false;
+                    }
                 }
             }
             auto* memSym = symTab_.lookupModule(ma.memberName);
@@ -1873,7 +1897,9 @@ std::string CCodeGen::guardCondLateReadNoErr(const std::string& cExpr, Expr* con
 // 「类实例成员函数返回类型」那一节)。窄口径: 只认表里**明写 variant** 的那一档,
 // 不做别的推断 —— 判宽了会把非 Variant 实参套上 vb6_VariantToXxx, 反向 C2440。
 bool CCodeGen::classMemberMethodReturnsVariant(const std::string& className,
-                                                const std::string& memberName) const {
+                                                const std::string& memberName,
+                                                bool* knownOut) const {
+    if (knownOut) *knownOut = false;
     if (className.empty() || memberName.empty()) return false;
     if (!symTab_.moduleScope()) return false;
     const std::string memLower = Symbol::toLower(memberName);
@@ -1886,6 +1912,7 @@ bool CCodeGen::classMemberMethodReturnsVariant(const std::string& className,
         if (!hit) continue;
         auto it = csym->P().memberReturnTypes.find(memLower);
         if (it == csym->P().memberReturnTypes.end()) return false;
+        if (knownOut) *knownOut = true;
         return Symbol::toLower(it->second) == "variant";
     }
     return false;

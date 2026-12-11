@@ -2106,8 +2106,12 @@ std::string comCallObjectToVariant(const std::string& cExpr) const;
     // (PhotoDemon Evaluator.c 474/494/514、pdSpinner.c 919、
     // TextSupport.c 357/370/386/398、toolpanel_TextBasic.c 1811)。
     // 只认 methodReturnTypes 里**明写 variant** 的那一档, 不做别的推断。
+    // knownOut (可选): 该成员**在 memberReturnTypes 里有没有登记**（不管 variant 与否）。
+    // 调用点用它区分「答非 Variant 是因为确知返回标量/类」与「答非 Variant 只是没查到」——
+    // 前者可据此定案不再下坠兜底 (ComCtlsDemo OLEDraggedItem 同名跨类碰撞), 后者必须继续兜底。
     bool classMemberMethodReturnsVariant(const std::string& className,
-                                         const std::string& memberName) const;
+                                         const std::string& memberName,
+                                         bool* knownOut = nullptr) const;
 
     // 给定类名与成员名, 在当前模块作用域符号表中查找属于该类的 Function/PropertyGet 符号,
     // 若其返回类型为 Object 且记录了 variableTypeName (Fix 015), 返回经 canonicalClassName
