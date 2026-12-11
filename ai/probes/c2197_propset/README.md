@@ -200,3 +200,21 @@ b778 四处齐备: 代码 `ba8b8edd` → bless `1705fd13` → 探针 `a20ea442` 
 - 丙 naive 最小复现仍失败 (2-module cls `Implements`+`Private Type f As Iface` 不复现) —— 触发依赖 driver 侧 udtDefs_ 工程级汇总 + 该接口是**别的模块/命名空间** (ISubclass) + 多 Implements; 拿真 ComCtlsDemo 在位验 (emit 后直接 grep ListView.h 顺序) 比造最小靶更可靠。
 
 **构建坑 (记进 c3-build-test-hazards 口径)**: 给 `CCodeGen` **加成员** (usedIvrefTypes_) 改变类布局 —— 只清 `vb6c3-cgen` 的 PCH 不够! 共 **4 个目标** (`c3` / `vb6c3-cgen` / `vb6c3-core` / `vb6c3-ir`) 都把 CCodeGen 编进各自 obj/PCH, 混旧/新布局 → 编译器自身 ICE (`0xC0000005`, 或 `xmemory(154) Assertion failed: invalid argument`, trivial .bas 都崩) → **必须删整个 `.build` 全量重编**才对齐。且 `.inc` 改动 ninja 未必重编宿主 `.cpp` → 保险起见 `touch cgen_base.cpp` 再 build。
+
+## 第354刀 正解落地 (2026-12-11, 已验证) = 与 §56.41 同族、同站, 只加 `vb6_ivref_` 一族
+
+**放弃 epilogue 层** (首轮负结果, src 已回退; 那条路要加 CCodeGen 成员 → 触发 4 目标全量重编 + ICE 风险, 且够不着预头段)。**正解 = driver `udtDefs_` 注入站** `src/driver/detail/driver_codegen_module_loop.inc`: 那里 `collectTokens(block, "vb6_cls_", ...)` (282) 与 `collectTokens(block, "vb6_ComIface_", ...)` (§56.41, 298) **已经**在为"注入块里引用的类型"补前向 typedef (`pre += "typedef struct ... ;"` → `hdr.insert(insertAt, pre + block)`, pre 先于 block)。本刀**照同一件**加第三族:
+```cpp
+std::set<std::string> ivrefNames;
+collectTokens(block, "vb6_ivref_", ivrefNames);
+for (const auto& c : ivrefNames) {
+    pre += "typedef struct vb6_ivref_" + c + " vb6_ivref_" + c + ";\n";
+}
+```
+**优势**: 只 1 文件 +13 行、**不加 CCodeGen 成员** → 无 ABI 变更 → 增量构建即可 (无 4-目标 ICE 坑)、门控窄 (只影响"UDT 块真含 vb6_ivref_"的头, 与 vb6_ComIface_ §56.41 完全同形)、C11 允许同类型 typedef 重声明 (与后端 emitIfaceContractTypedefs @566 那批不冲突)。
+
+**真产物验证** (driver-only 修复, 重编 C3.exe, 真编 ComCtlsDemo): ListView.h ivref 前向声明落到 **@12** (在 UDT body @161 之前) → `LVINSERTGROUPSORTED` struct 正常 → **error-C 19→12**, LVINSERTGROUPSORTED 全族 7 条 (C2061/C2059h/C2079/9790/9793/9794/9797) 清除。
+
+**剩 4 条 = 独立新缺陷 (→ 第355刀)**: `cgen_iface_vtbl.cpp:1415` `c_.emitLine("{  /* tB Interface B05: Set " + target + " (refcounted) */");` —— `target` 自带内联注释 `_vb6_with_510->pvData  /* udt objfield vb6_cls_ISubclass* */`, 其内层 `*/` **提前闭合**外层 `/* ... */` → ` (refcounted) */` 泄成代码 → C2065 `refcounted` / C2059 `/` → 连带 9792 的 `__ivold10` 声明行被带崩 → 9795 C2065 `__ivold10` + C2223 `->vt`。**修向** = B05 那几处 (`cgen_iface_vtbl.cpp:1415`, `cgen_setlet_set_prop.inc:1027/1105`, 以及所有把带注释的 expr 塞进 `/* */` 的注释拼装) 先把 expr 里的 `/* */` 剥掉 (或外层改 `//` 行注释) 再拼; 同族 §56.41 的 sibling。naive 复现同样难 (需 With+objfield+B05 释放路径), 拿真产物验。
+
+**登记**: ComCtlsDemo 的 emit-manifest 行会随本刀变 (ListView.h 顶部多 ivref typedef → 若其计入工程级 emit 则 sha/bytes 移动) + 任何"UDT 块含 vb6_ivref_"的门内工程 → 待 push 后按 CI ci/emit-manifest `rebless_emit_manifest.ps1 -Bless` 登记 (b778 同流程)。
