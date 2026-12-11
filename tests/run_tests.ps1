@@ -13340,8 +13340,13 @@ Test-EmitcShape 'b722_uc_input_shape' @("$Tests\b722_uc_input\b722.vbp") @(
     Test-EmitcShape "b189_gate_same_name_slot_pair" @("$Tests\b189_gate\B189g.vbp") @(
         '? ((((Value) != NULL) ? vb6_BSTR_FromStr(L"B189Impl") : vb6_BSTR_FromStr(L"Nothing"))) : NULL;',
         'vb6_BSTR_AssignMove(&vb6_ret_F4, _av',
-        '? (vb6_TypeName(vb6_VariantBorrowFromValue(Value))) : NULL;',
+        '? (vb6_TypeName(vb6_VariantBorrowFromValue(vb6_VariantBorrowFromValue(Value)))) : NULL;',
         'vb6_BSTR_AssignMove(&vb6_ret_F3, _av')
+    # Fix 357 (b780 line): F3 box changed single -> double vb6_VariantBorrowFromValue.
+    # The old single form was itself the leak artifact (F4 Value As B189Impl leaked into F3
+    # via knownClassVars_). After 357 scrubs the prior-proc formal at entry, F3 Value is a
+    # plain Variant slot -> double box (see cgen_expr_call_builtin_pre.inc:440-441 "inner is
+    # the Value-is-a-slot answer"). Fold needles (F4 constant / B189Iface view not folded) hold.
 
     # 账 #305 #408 (第八十九刀第五试): 按名那张类表 (knownClassVars_) 全程不清空, 于是**上一过程**
     # 里 `ByVal Item As <工程类>` 登记的 "item" 会替**本过程**那枚 `ByVal Item As Object` 答题。两形病灶
