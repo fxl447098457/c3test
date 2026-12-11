@@ -794,12 +794,10 @@ bool Driver::runLinker(const CompileOptions& options, const std::string& outputD
     if (!pchStd.sources.empty()) msvcOpts.pchGroups.push_back(pchStd);
     if (!pchForm.sources.empty()) msvcOpts.pchGroups.push_back(pchForm);
 
-    // 增量路径 (opt3) 是**另一条实现** (逐文件编 + 单独 link.exe), 本刀不覆盖它:
-    // 那条路的 obj store 是内容寻址的, PCH 得另做一份键设计 (PCH 变了 ⇒ 键变)。
-    // 显式不交组 ⇒ msvc_driver 走它自己的老路, 行为与本刀之前一致。
-    if (options.incremental) {
-        msvcOpts.pchGroups.clear();
-    }
+    // ai/030 §10.9: 增量路现已支持 PCH (方案 c) —— pchGroups 透传给 compileAndLinkIncremental。
+    // 它把每组 PCH 当**按 .pch 字节代次**缓存的 blob (genId=hashFile(.pch)): 命中即拷回复用不重建,
+    // 未命中/被淘汰才 /Yc 并连同组 TU 一起重编 (组 obj 键带 |pchgen:<genId>, 绝不链错代)。
+    // 旧实现 `if(incremental) pchGroups.clear()` 让增量路退回无 PCH 全量解析 —— 已删。
 
     // P6.6: ActiveX DLL mode, add dll_entry.c
     if (options.isDll) {

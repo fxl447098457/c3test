@@ -221,8 +221,9 @@ bool isRtlSource(const std::string& src, const std::string& rtlDir) {
 
 // ai/030 §九 欠账①: store 淘汰 —— 只增不减会让 %LOCALAPPDATA%\C3\objcache 无限长大
 // (工程每改一处就多一格 obj)。默认上限 2 GiB, env C3_OBJCACHE_CAP_MB 可覆盖 (测试压到 1MB 用);
-// 超出后按 mtime 从旧到新删 store **根下**的 *.obj 直到降回 80%。被并发构建正打开的文件
-// 删除会失败 (共享冲突) —— 跳过即可, 下一轮再收。只删本函数认识的 .obj, 不碰 .tmp 与目录。
+// 超出后按 mtime 从旧到新删 store **根下**的 *.obj 与 *.pch (PCH blob, 方案 c 引入) 直到降回 80%。被并发构建正打开的文件
+// 删除会失败 (共享冲突) —— 跳过即可, 下一轮再收。只删本函数认识的 .obj/.pch, 不碰 .tmp 与目录。.pch 被淘汰后
+// 下轮 /Yc 重建 ⇒ 组 obj 因 genId 变而自动重编 (代次一致), 不会链错。
 void pruneObjStore(const std::string& store) {
     long long capMB = 2048;
     if (const char* e = std::getenv("C3_OBJCACHE_CAP_MB")) {
@@ -237,7 +238,7 @@ void pruneObjStore(const std::string& store) {
         if (ec) return;
         std::error_code fec;
         if (!de.is_regular_file(fec)) continue;
-        if (de.path().extension() != ".obj") continue;
+        if (de.path().extension() != ".obj" && de.path().extension() != ".pch") continue;
         uintmax_t sz = de.file_size(fec);
         auto mt = de.last_write_time(fec);
         total += sz;
@@ -282,17 +283,119 @@ bool MsvcDriver::compileAndLinkIncremental(const MsvcDriverOptions& options) {
     const std::string toolset = toolsetTag(cl);
     const std::string compId = compilerId();   // 编译器身份: 重编 C3.exe ⇒ 整 store 失效 (见 compilerId 注释)
 
-    // 两批: RTL 组用固定档 (跨工程共享一份), 用户码组跟着 -O/-g 走
-    std::vector<std::string> reusedObjs;   // 命中的 obj = store 里的路径
+    // PCH 并入增量路 (ai/030 第六十二刀, 方案 c)。关键事实: cl 的 /Yc 每次产**不同字节**的
+    // .pch (连 /Brepro 也不确定) ⇒ 一个 /Yu 编出的 obj 只与"编译它时那一份 .pch"同代可链, 否则
+    // LNK2011/坏二进制。故把 PCH 当作**按字节代次**缓存的 blob:
+    //   - logicalKey = hash(档|flags|toolset|compId|prelude): 找缓存槽 (prelude 编进 exe ⇒ compId 盖住)。
+    //   - 命中 (store 有 .pch+.obj): **拷回复用, 不重建** (满足"非变动不重建 pch"); genId=hashFile(.pch)。
+    //   - 未命中/被淘汰: 写头+源 → /Yc 生成 → genId=hashFile(新 .pch) → 发布 .pch+.obj 到该 logicalKey。
+    //   - 组内 TU 的 obj 键带 |pchgen:<genId> ⇒ 复用/重编永远与**实际 .pch 代次**配对, 淘汰后重建
+    //     会得到新 genId ⇒ 组 obj 自动失效重编 (绝不链错代)。
+    std::vector<std::string> reusedObjs;
     struct Pending { std::string src, objPath, storePath; };
-    std::vector<Pending> rtlTodo, userTodo;
-    int rtlHits = 0, userHits = 0;
-    int fragDeps = 0;   // 本轮纳入键的 .inc 片段数 (可断言的运行时读数, 见 tests/run_tests.ps1)
+    struct PchState {
+        std::string hdr, gstem, preludeText, logicalKey;
+        std::string hdrPath, pchSrcPath, pchPath, objPath;
+        std::string pchStorePath, pchObjStorePath;
+        std::string genId;
+        std::vector<Pending> todo;
+        size_t hits = 0;
+    };
+    std::vector<PchState> pchStates;
+    std::unordered_map<std::string, size_t> srcToGroup;
+    for (const auto& g : options.pchGroups) {
+        if (g.sources.empty()) continue;
+        PchState s;
+        s.hdr = g.headerName;
+        s.gstem = g.headerName;
+        if (s.gstem.size() > 2 && s.gstem.compare(s.gstem.size() - 2, 2, ".h") == 0)
+            s.gstem = s.gstem.substr(0, s.gstem.size() - 2);
+        for (const auto& line : g.preludeLines) { s.preludeText += line; s.preludeText.push_back('\n'); }
+        s.logicalKey = hashString(flagsKeyFor(false, options) + "|" + toolset + "|" + compId +
+                                  "|pchbuild:" + s.hdr + ":" + hashString(s.preludeText));
+        s.hdrPath = objDir + "/" + s.hdr;
+        s.pchSrcPath = objDir + "/" + s.gstem + ".c";
+        s.pchPath = objDir + "/" + s.gstem + ".pch";
+        s.objPath = objDir + "/" + s.gstem + ".obj";
+        s.pchStorePath = store + "/" + s.gstem + "_pcbb_" + s.logicalKey + ".pch";
+        s.pchObjStorePath = store + "/" + s.gstem + "_pcbb_" + s.logicalKey + ".obj";
+        size_t slot = pchStates.size();
+        pchStates.push_back(s);
+        for (const auto& srcInGrp : g.sources) srcToGroup[srcInGrp] = slot;
+    }
+
+    // 先把每组 PCH 解析出来 (恢复或建库) —— 必须在算 obj 键之前, 因为键要带 genId。
+    std::string vcvarsPre = buildVcvarsPrefix(arch);
+    std::string tmpIsoP = "set \"TMP=" + objDir + "\" && set \"TEMP=" + objDir + "\" && ";
+    const std::string pidTag = std::to_string(static_cast<unsigned long>(GetCurrentProcessId()));
+    auto storePut = [&](const std::string& from, const std::string& toPath) {
+        std::error_code ec;
+        if (std::filesystem::exists(utf8ToPath(toPath), ec)) return;   // 逻辑键内容一致, 已存在即同代
+        std::string tmp = toPath + "." + pidTag + ".tmp";
+        std::error_code cc;
+        std::filesystem::copy_file(utf8ToPath(from), utf8ToPath(tmp),
+                                   std::filesystem::copy_options::overwrite_existing, cc);
+        if (cc) { std::filesystem::remove(utf8ToPath(tmp), std::error_code()); return; }
+        std::filesystem::rename(utf8ToPath(tmp), utf8ToPath(toPath), cc);
+        if (cc) std::filesystem::remove(utf8ToPath(tmp), std::error_code());
+    };
+    for (auto& ps : pchStates) {
+        std::error_code ec;
+        bool blobHit = std::filesystem::exists(utf8ToPath(ps.pchStorePath), ec)
+                    && std::filesystem::exists(utf8ToPath(ps.pchObjStorePath), ec);
+        if (blobHit) {
+            std::error_code cc1, cc2;
+            std::filesystem::copy_file(utf8ToPath(ps.pchStorePath), utf8ToPath(ps.pchPath),
+                                       std::filesystem::copy_options::overwrite_existing, cc1);
+            std::filesystem::copy_file(utf8ToPath(ps.pchObjStorePath), utf8ToPath(ps.objPath),
+                                       std::filesystem::copy_options::overwrite_existing, cc2);
+            if (cc1 || cc2) { std::cerr << "C3: PCH blob 恢复失败: " << ps.hdr << std::endl; return false; }
+            ps.genId = hashFile(ps.pchPath);
+            if (options.verbose) std::cout << "C3: [PCH-incr] 复用 .pch " << ps.hdr << " gen=" << ps.genId.substr(0, 8) << std::endl;
+        } else {
+            std::ofstream hf = ofstreamUtf8(ps.hdrPath, std::ios::out | std::ios::trunc);
+            if (!hf) { std::cerr << "C3: 无法写 PCH 头: " << ps.hdrPath << std::endl; return false; }
+            hf << "// Generated by vb6c3 (C3.exe) - PCH header (incremental)\n";
+            hf << "// include block byte-identical to module prelude (src/backend/cgen_pch.hpp).\n";
+            hf << ps.preludeText;
+            hf.close();
+            std::ofstream sf = ofstreamUtf8(ps.pchSrcPath, std::ios::out | std::ios::trunc);
+            if (!sf) { std::cerr << "C3: 无法写 PCH 源: " << ps.pchSrcPath << std::endl; return false; }
+            sf << "// Generated by vb6c3 (C3.exe) - PCH source\n";
+            sf << "#include \"" << ps.hdr << "\"\n";
+            sf.close();
+            std::ostringstream pchCmd;
+            pchCmd << cl << compileFlagsFor(false, options, options.rtlDir, options.srcDir)
+                   << " /I\"" << objDir << "\" /c /Yc\"" << ps.hdr << "\" /Fp\"" << ps.pchPath
+                   << "\" /Fo\"" << objDir << "/\" \"" << ps.pchSrcPath << "\"";
+            std::string rspPch = objDir + "/_c3_cl_pch_" + ps.gstem + ".rsp";
+            std::string pchLog = objDir + "/_c3_pch_" + ps.gstem + ".log";
+            writeMsvcResponseFile(rspPch, pchCmd.str().substr(cl.length()));
+            int pr = executeCommand(vcvarsPre + tmpIsoP + cl + " @\"" + rspPch + "\" > \"" + pchLog + "\" 2>&1");
+            std::filesystem::remove(rspPch, std::error_code());
+            if (pr != 0) { std::cerr << "C3: PCH 建库失败 (" << ps.hdr << ", exit " << pr << "); 见 " << pchLog << std::endl; return false; }
+            ps.genId = hashFile(ps.pchPath);
+            storePut(ps.pchPath, ps.pchStorePath);
+            storePut(ps.objPath, ps.pchObjStorePath);
+            if (options.verbose) std::cout << "C3: [PCH-incr] 建库 " << ps.hdr << " gen=" << ps.genId.substr(0, 8) << std::endl;
+        }
+    }
+
+    std::vector<Pending> rtlTodo, userTodo;   // userTodo = 非组 (driver 自产 .c) 的 miss
+    int rtlHits = 0, userHits = 0;            // userHits 含 PCH 组命中
+    int fragDeps = 0;
 
     for (const auto& src : options.sourceFiles) {
         std::filesystem::path sp(utf8ToPath(src));
         std::string stem = pathToUtf8(sp.stem());
         bool isRtl = isRtlSource(src, options.rtlDir);
+        size_t grp = static_cast<size_t>(-1);
+        std::string pchTag;   // "" 或 "|pchgen:<genId>"
+        if (!isRtl) {
+            auto git2 = srcToGroup.find(src);
+            if (git2 != srcToGroup.end()) pchTag = "|pchgen:" + pchStates[git2->second].genId;
+        }
+        if (!isRtl) { auto g = srcToGroup.find(src); if (g != srcToGroup.end()) grp = g->second; }
         // RTL 组的本地 include 只在 rtlDir 内解析: 工程里放同名头抢不动 (ai/030 §四)
         auto incs = collectLocalIncludes(src, isRtl ? std::string() : options.srcDir,
                                          options.rtlDir);
@@ -304,26 +407,32 @@ bool MsvcDriver::compileAndLinkIncremental(const MsvcDriverOptions& options) {
         std::string srcHash = hashFile(src);
         std::string key = srcHash.empty()
             ? std::string()
-            : hashString(flagsKeyFor(isRtl, options) + "|" + toolset + "|" + compId + "|" + srcHash +
+            : hashString(flagsKeyFor(isRtl, options) + "|" + toolset + "|" + compId + pchTag + "|" + srcHash +
                          "|" + hashString(deps) + "|" + stem);
         std::string storePath = key.empty() ? std::string()
                                             : store + "/" + stem + "_" + key + ".obj";
         std::error_code kec;
         if (!storePath.empty() && std::filesystem::exists(utf8ToPath(storePath), kec)) {
             reusedObjs.push_back(storePath);
-            if (isRtl) rtlHits++; else userHits++;
+            if (isRtl) rtlHits++; else userHits++;   // 组命中也算 user
             continue;
         }
-        std::string foDir = objDir + (isRtl ? "/rtl" : "/usr");
+        std::string foDir = isRtl ? (objDir + "/rtl")
+                          : (grp != static_cast<size_t>(-1) ? (objDir + "/g" + std::to_string(grp))
+                                                            : (objDir + "/usr"));
         Pending p{src, foDir + "/" + stem + ".obj", storePath};
-        (isRtl ? rtlTodo : userTodo).push_back(p);
+        if (isRtl)            rtlTodo.push_back(p);
+        else if (grp != static_cast<size_t>(-1)) pchStates[grp].todo.push_back(p);
+        else                  userTodo.push_back(p);
     }
     const int totalSrcs = static_cast<int>(options.sourceFiles.size());
+    int userTodoTotal = static_cast<int>(userTodo.size());
+    for (auto& ps : pchStates) userTodoTotal += static_cast<int>(ps.todo.size());
     const int hitCount = rtlHits + userHits;
 
     // ASCII 读数: 命中面走这条 (可被断言), 中文那条留给人看
     std::cerr << "C3: OBJCACHE rtl=" << rtlHits << "/" << (rtlHits + static_cast<int>(rtlTodo.size()))
-              << " user=" << userHits << "/" << (userHits + static_cast<int>(userTodo.size()))
+              << " user=" << userHits << "/" << (userHits + userTodoTotal)
               << " total=" << hitCount << "/" << totalSrcs
               << " frag=" << fragDeps << std::endl;
 
@@ -334,15 +443,18 @@ bool MsvcDriver::compileAndLinkIncremental(const MsvcDriverOptions& options) {
 
     // === 编译需要重编的 .c —— 按组各一次: 两组的编译档不同, 不能共用一条 cl 命令 ===
     auto runBatch = [&](const std::vector<Pending>& todo, const std::string& foDir,
-                        bool isRtl) -> bool {
+                        bool isRtl, const std::string& rspTag,
+                        const std::string& extra, bool useMP) -> bool {
         if (todo.empty()) return true;
         std::ostringstream compileCmd;
-        compileCmd << cl << compileFlagsFor(isRtl, options, options.rtlDir, options.srcDir)
-                   << " /MP /c /Fo\"" << foDir << "/\"";
+        compileCmd << cl << compileFlagsFor(isRtl, options, options.rtlDir, options.srcDir);
+        if (!extra.empty()) compileCmd << " " << extra;
+        if (useMP) compileCmd << " /MP";
+        compileCmd << " /c /Fo\"" << foDir << "/\"";
         for (const auto& t : todo) compileCmd << " \"" << t.src << "\"";
         std::error_code mkec;
         std::filesystem::create_directories(utf8ToPath(foDir), mkec);
-        std::string rspPath = objDir + (isRtl ? "/_c3_cl_rtl.rsp" : "/_c3_cl_user.rsp");
+        std::string rspPath = objDir + "/_c3_cl_" + rspTag + ".rsp";
         // Fix 196: UTF-16LE+BOM (cl/link 按系统 ANSI 代码页读 @rsp, 见 msvc_driver.hpp)
         writeMsvcResponseFile(rspPath, compileCmd.str().substr(cl.length()));
         std::string vcvarsPrefix = buildVcvarsPrefix(arch);
@@ -406,11 +518,26 @@ bool MsvcDriver::compileAndLinkIncremental(const MsvcDriverOptions& options) {
         return true;
     };
 
-    std::vector<std::string> newObjs;   // 本批新编出来的 obj (链接输入)
-    bool built = runBatch(rtlTodo, objDir + "/rtl", true);
-    if (built) built = runBatch(userTodo, objDir + "/usr", false);
+    std::vector<std::string> newObjs;      // 本批新编出来的 obj (链接输入)
+    std::vector<std::string> pchObjPaths;  // 每组 PCH .obj (恢复或新建), 链接必需 (防 LNK2011)
+    bool built = runBatch(rtlTodo, objDir + "/rtl", true, "rtl", "", true);
+    if (built) built = runBatch(userTodo, objDir + "/usr", false, "user", "", true);
     for (const auto& t : rtlTodo)  newObjs.push_back(t.objPath);
     for (const auto& t : userTodo) newObjs.push_back(t.objPath);
+    if (built) {
+        for (size_t si = 0; si < pchStates.size(); ++si) {
+            PchState& ps = pchStates[si];
+            pchObjPaths.push_back(ps.objPath);   // 同代 PCH .obj 进链接
+            if (!ps.todo.empty()) {              // 组内有 miss: /FI+/Yu 复用本组 .pch (与 genId 同代)
+                std::string pchFlags = "/FI\"" + ps.hdr + "\" /Yu\"" + ps.hdr + "\" /Fp\"" + ps.pchPath +
+                                       "\" /I\"" + objDir + "\"";
+                bool okg = runBatch(ps.todo, objDir + "/g" + std::to_string(si), false,
+                                    "grp" + std::to_string(si), pchFlags, false);
+                for (const auto& t : ps.todo) newObjs.push_back(t.objPath);
+                if (!okg) built = false;
+            }
+        }
+    }
     std::filesystem::remove(tmpLogPath, std::error_code());
     if (!built) return false;
 
@@ -432,6 +559,8 @@ bool MsvcDriver::compileAndLinkIncremental(const MsvcDriverOptions& options) {
     if (!options.outputFile.empty()) linkCmd << " /OUT:\"" << options.outputFile << "\"";
     for (auto& o : reusedObjs) linkCmd << " \"" << o << "\"";
     for (auto& o : newObjs) linkCmd << " \"" << o << "\"";
+    // PCH 组 .obj 必须进链接 (引用 /Yu 的 obj 不带同代 PCH .obj ⇒ LNK2011, 见 msvc_driver.cpp §56.53)
+    for (auto& o : pchObjPaths) linkCmd << " \"" << o << "\"";
     // ai/vb-asm-extension-spec: ml64 汇编产物 (.obj) 也是链接输入
     appendExtraObjects(linkCmd, options);
     if (options.isDll) {
