@@ -281,3 +281,16 @@ for (const auto& c : ivrefNames) {
 **为何不能直接修 + 造夹具**（用户 2026-12-11 指示"每刀附能真触发夹具 + 断言"）：机制未坐实 ⇒ 无法写"改坏即红"的夹具，硬猜改宽 cgen 正是探针反复栽的坑。**下一刀首步**（新线程，勿长会话尾部仓促改）：在赋值 RHS 发码那一站 (`cgen_setlet*.cpp` / 属性读 `classMemberMethodReturnsVariant` 上游的 RHS AST) 加 `C3_DBG_RHS` throwaway，打印 `Case 2` 那条的 RHS AST 文本 + 命中的 getter + pendingChainObj_/lastExpr_ 现场，`--emit-c tests\ComCtlsDemo\ComCtlsDemo.vbp` 抓 `FListSubItemProp` 那条，反推 `Value`→`Header(Value)` 的来源，再据此起**能真触发**的最小 `.cls/.vbp` 夹具（含 Test-CodegenNote needle=`*_vtg = Value`/bad=含 `prop_get_Header`）+ 修 + 全 CI。
 
 **本轮 (356) 已交付**: 代码 `44b816a1` + 探针 `05fbda89` + 账本 `f6afc244`，GA 全绿（用户确认，形状门零 bless）。ComCtlsDemo 剩 7 err / 3 TU（357 LvwListItem miscompile、358 VListBox UC 事件签名、359 PPCoolBar shadow 字段档）。
+
+## 第357刀 已坐实并修复 (2026-12-11, 代码刀 068f5d92) —— 不是悬案，而是 knownClassVars_ 跨过程泄漏
+
+上文"机制未明"已逐行 Read 钉死 (非猜测):
+
+- **owner**: registerClassFormal (cgen_util.cpp:34) 把类形参同时写进 knownClassVars_[pLower]=cls 与 procClassFormals_。
+- **复位缺口**: 三个过程入口 (cgen_decl_prop:96 / proc:114 / func:89) 都 procClassFormals_.clear() 但从不把上一过程登记的形参条目从 knownClassVars_ 擦掉; 入口只 knownClassVars_.insert(moduleClassVars_...) —— unordered_map::insert 不覆盖同名旧键。knownClassVars_ 全程不清空 (源码注释自陈)。
+- **泄漏链**: LvwListItem `Property Let/Set Group(ByVal Value As LvwGroup)` 登记 knownClassVars_["value"]="LvwGroup" → 同模块后续 `FListSubItemProp` Let 的裸 Variant 形参 Value 命中 emitObjectBareVariant285 (cgen_util_ctrl.cpp:3622 `if (knownClassVars_.count(id285))`) → classDefaultMemberOf 取 LvwGroup 默认成员 Header (VB_UserMemId=0) → 发 `VariantFromValue(vb6_LvwGroup_prop_get_Header(Value))` → Value(VARIANT) 被当 me(vb6_cls_LvwGroup*) → C2440。
+- **修法**: 每过程入口 clear procClassFormals_ 之前, `for(cf : procClassFormals_) knownClassVars_.erase(cf)`。只擦本过程登记的形参档; moduleClassVars_ 回灌恢复模块级类变量、me 不经 registerClassFormal 故不受影响。未加类成员 → 无 ABI → 增量构建。
+- **A/B 实证 (活靶, 非空靶)**: 夹具 b779 (X357 带零参默认成员 Def; Holder357 先 `Let First(ByVal Value As X357)` 再 `Let Second(ByVal Value As Variant){ mV = Value }`)。旧编译器发 `me->mV = vb6_VariantFromValue(vb6_X357_prop_get_Def(Value))`; 新编译器发 `VariantAssign(&me->mV, _vl0)` (_vl0=VariantFromValue(Value))。Test-CodegenNote class_formal_leak_no_default_expand 锁 bad=`vb6_X357_prop_get_Def(Value)`。
+- **效果**: ComCtlsDemo error-C 7 -> 5 (LvwListItem 归零; 仅余 PPCoolBarBands 4 / VListBox 1)。
+
+**探针订正**: 前文把 357 归入 "VARIANT->具体实参缺 unbox" (356) 与后文"机制未明的 miscompile" (7f79dfa4) 都不准确 —— 它是 knownClassVars_ 形参跨过程泄漏 (状态生命周期 bug), 与多套/漏套 unbox、B05 注释嵌套、ivref 头序是不同族。这也解释为何它比 UpDown 那档更容易最小复现 (纯状态泄漏, 非 provenance 敏感 coercion)。
