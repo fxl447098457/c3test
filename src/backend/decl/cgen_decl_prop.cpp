@@ -93,6 +93,14 @@ void CCodeGen::visit(PropertyDecl& node) {
     withObjectInfoStack_.clear();
     // 账 #305 #408: 形参名册按过程重开 (上面那张表全程不清空)。
     procObjectFormals_.clear();
+    // 第357刀: knownClassVars_ 全程不清空 (line 98 只用 insert 回灌 moduleClassVars_,
+    // 不覆盖同名旧键), 于是上一过程 registerClassFormal 登记的类形参会跨过程泄漏。
+    // 真语料: LvwListItem 的 `Property Let/Set Group(ByVal Value As LvwGroup)` 把
+    // knownClassVars_["value"]="LvwGroup" 漏到同模块后续的 `FListSubItemProp` Let, 那里
+    // 裸 Variant 形参 Value 命中 emitObjectBareVariant285 → 取 LvwGroup 默认成员 Header →
+    // 发 VariantFromValue(vb6_LvwGroup_prop_get_Header(Value)) → C2440。擦掉上一过程形参档,
+    // 让"形参遮蔽只影响本过程"这条既有设计 (cgen_state.inc §408) 真正被执行。
+    for (const std::string& cf357 : procClassFormals_) knownClassVars_.erase(cf357);
     procClassFormals_.clear();  // 账 #305 §B218 (甲): 与上面那张同一条"按过程重开"
     // 账 #305 #408: 模块级那一档先恢复进来, 下面形参那一档的遮蔽才只吃本过程。
     knownClassVars_.insert(moduleClassVars_.begin(), moduleClassVars_.end());

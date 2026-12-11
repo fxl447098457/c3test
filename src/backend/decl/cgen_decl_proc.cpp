@@ -111,6 +111,9 @@ void CCodeGen::visit(SubDecl& node) {
     withObjectInfoStack_.clear();
     // 账 #305 #408: 形参名册按过程重开 (上面那张表全程不清空)。
     procObjectFormals_.clear();
+    // 第357刀: 同 cgen_decl_prop/func —— knownClassVars_ 全程不清空, 上一过程的类形参会
+    // 跨过程泄漏, 让同名裸变量被误当工程类实例并展开其默认成员 (见 emitObjectBareVariant285)。
+    for (const std::string& cf357 : procClassFormals_) knownClassVars_.erase(cf357);
     procClassFormals_.clear();  // 账 #305 §B218 (甲): 与上面那张同一条"按过程重开"
     // 账 #305 #408: 模块级那一档先恢复进来, 下面形参那一档的遮蔽才只吃本过程。
     knownClassVars_.insert(moduleClassVars_.begin(), moduleClassVars_.end());

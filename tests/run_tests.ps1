@@ -8131,6 +8131,16 @@ Test-CodegenNote "ubound_udt_varr_field_shape" @("$Tests\b657_ubound_udt_varr\B6
 Test-CodegenNote "uc_prop_get_scalar_no_unbox_shape" @("$Tests\b778_uc_prop_get_scalar_no_unbox\B778.vbp") @(
     "i = vb6_UcS_prop_get_P(") @(
     "vb6_VariantToLong(vb6_UcS_prop_get_P")
+# b779 (ComCtlsDemo LvwListItem cluster): a class-typed Property formal (ByVal Value As X)
+# registered knownClassVars_["value"]="X". knownClassVars_ is never cleared at proc entry
+# (only moduleClassVars_ is re-inserted, which does not overwrite), so it leaked into a
+# LATER property in the same .cls that has a same-named Variant formal. The bare RHS then
+# hit emitObjectBareVariant285 and got expanded to X default member ->
+# vb6_VariantFromValue(vb6_X357_prop_get_Def(Value)) -> cl C2440. Fix 357 scrubs prior-proc
+# class formals from knownClassVars_ at proc entry.
+Test-CodegenNote "class_formal_leak_no_default_expand" @("$Tests\b779_class_formal_leak_no_default\B779.vbp") @(
+    "vb6_Holder357_prop_let_Second(") @(
+    "vb6_X357_prop_get_Def(Value)")
 # 账 §56.59 桶 E: 晚绑定读参与算术后，作 ByVal Variant / ParamArray 实参 ——
 # 旧发码把「推断成 Variant」当「C 值就是槽」做聚合提升，ParamArray 打包又按文本里的
 # `L"Count"` 猜成 BSTR（PhotoDemon cFileDialogVista 1256/1261 C2440）。
