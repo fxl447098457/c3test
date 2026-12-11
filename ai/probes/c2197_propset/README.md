@@ -249,3 +249,19 @@ for (const auto& c : ivrefNames) {
 **建议**: 第356刀**只攻 UpDown 那档** (内置 Variant 结果→具体调用实参的 coercion), 因它是通用路 (非 UC/事件专属), 杠杆最大; 先做**在位插桩** (`C3_DBG_UNBOX` 式一次性分支打在 call-arg 的 `vb6_CStr`/unbox 判定处) + `--emit-c tests\ComCtlsDemo\ComCtlsDemo.vbp` 抓 `StrCmpL(vb6_LeftV(...))` 那条的判定输入, 反推能真触发最小靶, 再修 —— 别拿三处硬凑一刀。会话已长, 此刀宜新线程执行 (探针既有教训: 勿在长会话尾部仓促改 broad cgen)。
 
 **本轮 (354/355) 已交付**: 提交 `544f63aa`(354) / `00b2fcaa`(355) + 探针 `afddd245`/`c3c5dc45`/`4a15c412`, 已推 github/dev。ComCtlsDemo 19→8, ListView.c 归零。待: CI 出 `ci/emit-manifest` 后 `rebless_emit_manifest.ps1 -Bless` 登记 354/355 影响的行 (门控窄, 只动"UDT 块含 vb6_ivref_" / "B05 target 含内层注释"的发码); 账本第354/355刀行待 GA 全绿补。
+
+## 第356刀 落地 (2026-12-11, 已验证) = UpDown 档: 字符串比较运算数「推断收窄成 String vs 发码 VARIANT 载体」不同源
+
+**在位插桩定案** (throwaway `C3_DBG_CMPWRAP` 打在 `cgen_expr_binary.cpp` 字符串比较分支, 已删): 真 UpDown.c:2506 那条 `[CMPWRAP] lt=8 rt=8 Lcarr=1 left=vb6_LeftV(VarValue, 2)`。即 `Select Case VarType(v): Case vbString` 把局部 Variant `v` 的 `inferExprType` **收窄成 String(8)**，但 `Left(v,2)` 仍发**返回 VARIANT 的 V-重载 `vb6_LeftV`**；旧判据 `if (lt != String) wrapToBSTR(...)` 为假 ⇒ 不转 ⇒ `vb6_StrCmpL(VARIANT, BSTR)` ⇒ C2440。
+
+**踩到的坑**: 光把判据改成 `lt != String || cExprIsVariantCarrier(left)` 再调 `wrapToBSTR` **仍不修** —— `wrapToBSTR` 对 `vb6_LeftV` 被 `isBstrReturningCall`（cgen_expr_binary_util.cpp:295）误当"BSTR 返回调用"**原样返回**（vb6_LeftV 其实返回 VARIANT）。故窄形须**显式** `vb6_CStr(...)`。
+
+**修法**（`src/backend/expr/cgen_expr_binary.cpp` 字符串比较分支，左右各一条）：`lt==String && cExprIsVariantCarrier(left)` → `left = "vb6_CStr(" + left + ")"`（vb6_CStr 形参即 vb6_VARIANT；与"lt!=String→wrapToBSTR"及 .bas 正确产物 `vb6_CStr(vb6_VariantFromValue(vb6_LeftV))` 同形，VariantFromValue 对 VARIANT 是 _Generic identity）。门控窄：正常 BSTR 端 carrier=0 不动；真 VARIANT 端 lt!=String 走原 wrapToBSTR。**无假包**（carrier 为真即文本是 vb6_VARIANT，CStr(VARIANT)→BSTR 恒正确）。同 b778/§11.207 "类型视图 vs 发码形态同源"族。
+
+**验证**：重编 C3.exe → 真编 ComCtlsDemo → UpDown.c 发码 `vb6_StrCmpL(vb6_CStr(vb6_LeftV(VarValue, 2)), ...)`，C2440 消失，**error-C 8→7**。**naive .bas 三版全不复现**（param/local Dim/CallByName 都正确包）⇒ 触发依赖 UC 方法里 Select Case VarType 的 provenance 收窄，与 §56.41 同（拿真语料在位验，非最小靶）。未加成员/未改头 ⇒ 增量构建。
+
+**ComCtlsDemo 剩 3 档（各自独立 owner，待 357/358/359）**：
+- 357 = `LvwListItem.c:791/798` `vb6_LvwGroup_prop_get_Header(Value /*VARIANT*/)` — VARIANT 传给**对象返回属性的 `vb6_cls_LvwGroup*` 形参**，缺 unwrap（Set/对象实参档，另一条 coercion 出口，非本比较路）。
+- 358 = `VListBox.c:4061` UC 事件 sink `onFindVirtualItem(..., vb6_IIfVariant(VARIANT), &(Result /*int16*/))` — **UC 事件签名实参**档。
+- 359 = `PPCoolBarBands.c:426/513` `vb6_IIfDouble(…, ShadowBandStruct.Key /*BSTR*/, NULL)` — **shadow 结构字段类型档 vs Double 目标**混淆（BSTR/void*→double，非 VARIANT 载体，另机制）。
+各档同样需真语料在位插桩定位其 coercion 主人（探针旧表把它们并成"同族 unbox"不准，已订正）。全部绿后逐 TU split-compile 归零 → ComCtlsDemo 升 `Test-VbpBuild`。账本第356刀行待 GA 全绿补。
