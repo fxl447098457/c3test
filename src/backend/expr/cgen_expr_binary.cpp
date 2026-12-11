@@ -665,8 +665,27 @@ void CCodeGen::visit(BinaryExpr& node) {
             return;
         }
         if (lt == Vb6Type::String || rt == Vb6Type::String) {
-            // 两侧都需要是BSTR: 非BSTR端用wrapToBSTR转换
-            if (lt != Vb6Type::String) left = wrapToBSTR(left, *node.left);
+            // 两侧都需要是BSTR: 非BSTR端用wrapToBSTR转换。
+            // 账 #305 第356刀: 光问 inferExprType 不够 —— `Select Case VarType(v): Case vbString`
+            // 会把局部 Variant `v` 的推断**收窄成 String**, 但 `Left(v, 2)` 仍发**返回 VARIANT 的
+            // V-重载** `vb6_LeftV(...)` (按声明档选的)。旧判据 `lt != String` 为假 ⇒ 不 wrap ⇒
+            // `vb6_StrCmpL(vb6_LeftV(...), ...)` 把 vb6_VARIANT 递进 `const wchar_t*` ⇒ cl C2440
+            // (真 ComCtlsDemo UpDown.c:2506; 内置函数版, 与 §11.207/第二百零七刀同族)。
+            // 不能只改判据再调 wrapToBSTR: 它对 `vb6_LeftV` 会被 isBstrReturningCall 误当 BSTR
+            // 原样返回 (真产物实测)。正解 = 发码文本是 VARIANT 载体 (`cExprIsVariantCarrier`, 认
+            // vb6_LeftV/vb6_MidV 等) 时**显式** vb6_CStr (形参即 vb6_VARIANT; 对 VARIANT 载体即
+            // _Generic identity 后的 vb6_CStr(<VARIANT>)), 与 inferExprType 答 Variant 那条同形。
+            // 只在「推断 String 且发码确是 VARIANT 载体」这一窄形追加; 正常 BSTR 端 carrier=0 ⇒ 不动。
+            if (lt != Vb6Type::String) {
+                left = wrapToBSTR(left, *node.left);
+            } else if (cExprIsVariantCarrier(left)) {
+                left = "vb6_CStr(" + left + ")";
+            }
+            if (rt != Vb6Type::String) {
+                right = wrapToBSTR(right, *node.right);
+            } else if (cExprIsVariantCarrier(right)) {
+                right = "vb6_CStr(" + right + ")";
+            }
             if (rt != Vb6Type::String) right = wrapToBSTR(right, *node.right);
             std::string cmpOp;
             switch (node.op) {
