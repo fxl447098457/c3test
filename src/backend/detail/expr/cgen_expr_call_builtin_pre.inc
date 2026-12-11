@@ -178,6 +178,17 @@
                 std::transform(low.begin(), low.end(), low.begin(), ::tolower);
                 return knownBstrVars_.count(low) > 0;
             };
+            // 第359刀: isBstrResult 只按发码文本前缀认 BSTR, 认不出「UDT 的 String 字段读」
+            // (形如 VB6_SA_AT(vb6_type_ShadowBandStruct, ..., i).Key —— 尾随成员点, 不是
+            // VB6_SA_AT(BSTR, 那一形)。真语料 PPCoolBarBands.pag:608 `IIf(i <> CurrIndex,
+            // PropShadowBands(i).Key, vbNullString)` 两支都是 String, 却因文本没命中 BSTR
+            // 名单, 坠到下面 line 238 的 `.find('.')!=npos` (把成员点当小数点) -> IIfDouble
+            // -> BSTR/NULL 喂 double 实参 -> C2440。补一条按 AST 声明档 (inferExprType) 的
+            // String 判定, 让两支只要有一支静态是 String 就落 IIfBSTR。与 Fix 046/§11.257 同口径。
+            auto iifArgIsStr = [&](int idx) -> bool {
+                return idx < (int)node.positional.size() && node.positional[idx]
+                    && inferExprType(*node.positional[idx]) == Vb6Type::String;
+            };
             // Fix 046: IIf Variant arg extraction — when typed IIf function
             // is selected but an arg is a Variant, extract the concrete value.
             auto iifArgIsVariant = [&](int idx) -> bool {
@@ -214,7 +225,8 @@
                         return static_cast<const LiteralExpr&>(*a).literalKind == LiteralKind::Null;
                     return false;
                 };
-                const bool iifBstrAny = isBstrResult(trueVal) || isBstrResult(falseVal);
+                const bool iifBstrAny = isBstrResult(trueVal) || isBstrResult(falseVal)
+                    || iifArgIsStr(1) || iifArgIsStr(2);
                 const bool iifNarrowDiff =
                     isNarrowIntExpr(node.positional[1].get()) != isNarrowIntExpr(node.positional[2].get());
                 // §11.257 (第二百七十五刀): 任一支是 **Boolean** 也要走 Variant 那一形 ——
@@ -231,7 +243,8 @@
                     return;
                 }
             }
-            if (isBstrResult(trueVal) || isBstrResult(falseVal)) {
+            if (isBstrResult(trueVal) || isBstrResult(falseVal)
+                || iifArgIsStr(1) || iifArgIsStr(2)) {
                 extractVariantArg(trueVal, 1, "vb6_VariantToString");
                 extractVariantArg(falseVal, 2, "vb6_VariantToString");
                 lastExpr_ = "vb6_IIfBSTR(" + cond + ", " + trueVal + ", " + falseVal + ")";
