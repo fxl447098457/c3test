@@ -265,3 +265,19 @@ for (const auto& c : ivrefNames) {
 - 358 = `VListBox.c:4061` UC 事件 sink `onFindVirtualItem(..., vb6_IIfVariant(VARIANT), &(Result /*int16*/))` — **UC 事件签名实参**档。
 - 359 = `PPCoolBarBands.c:426/513` `vb6_IIfDouble(…, ShadowBandStruct.Key /*BSTR*/, NULL)` — **shadow 结构字段类型档 vs Double 目标**混淆（BSTR/void*→double，非 VARIANT 载体，另机制）。
 各档同样需真语料在位插桩定位其 coercion 主人（探针旧表把它们并成"同族 unbox"不准，已订正）。全部绿后逐 TU split-compile 归零 → ComCtlsDemo 升 `Test-VbpBuild`。账本第356刀行待 GA 全绿补。
+
+## 第357刀 开刀即订正 (2026-12-11, 未改 src, 树干净) = LvwListItem 不是"缺 unwrap"，是 **RHS 串类属性读 miscompile**（机制未明，勿盲改）
+
+真产物精确现场（Read 确认，非乱码）：`LvwListItem.c` 函数 `vb6_LvwListItem_prop_let_FListSubItemProp(me, SubItemIndex, Entry, Value /*vb6_VARIANT*/)`：
+```
+789:  { vb6_VARIANT* _vtg_21 = &(VB6_SA_AT(vb6_type_ShadowListSubItemStruct, me->PropShadowListSubItems, SubItemIndex).Tag);
+790:  vb6_VariantClear(_vtg_21);
+791:  *_vtg_21 = vb6_VariantFromValue(vb6_LvwGroup_prop_get_Header(Value));   // ← 错
+```
+对应 VB 源 `LvwListItem.cls:480 Friend Property Let FListSubItemProp(..., Value As Variant)` → `Case 2: PropShadowListSubItems(SubItemIndex).Tag = Value`（`.Tag` 是 UDT `ShadowListSubItemStruct` 里的 `Tag As Variant`，line 29）。**应发 `*_vtg_21 = Value;`（或 `VariantAssign`）**，实发却把裸形参 `Value` 塞成**另一个类 `LvwGroup` 的 `Header` 属性读的接收者**（`vb6_LvwGroup_prop_get_Header(vb6_cls_LvwGroup* me)` 收到 VARIANT ⇒ C2440）。`LvwListItem.cls` 全文**无 Header**，且本函数内 Header 只出现在这 2 处（非别处 lastExpr_ 泄漏的旁证不足，需追）。
+
+**这不是 coercion 缺包**（354/355/356 那族）——是 **RHS 表达式解析错位**：`.Tag = Value` 的右值 `Value` 被错误绑到 `LvwGroup.Header` 的属性读。疑向（**待证，别当结论**）：① 前一条 Case 或某 With 的 `pendingChainObj_`/`lastExpr_`/comMemberName_ 状态没清，串进本赋值右值；② UDT 字段访问器按名查表拿错（§G1b / MergedEntry "同名不同模块 Type 顶替" 同族），把 `.Tag` 的某处解析误配到 `LvwGroup.Header`；③ `Case 2` 前后语句与 `LvwGroup` 的 `Header` 在符号表里按名撞车。
+
+**为何不能直接修 + 造夹具**（用户 2026-12-11 指示"每刀附能真触发夹具 + 断言"）：机制未坐实 ⇒ 无法写"改坏即红"的夹具，硬猜改宽 cgen 正是探针反复栽的坑。**下一刀首步**（新线程，勿长会话尾部仓促改）：在赋值 RHS 发码那一站 (`cgen_setlet*.cpp` / 属性读 `classMemberMethodReturnsVariant` 上游的 RHS AST) 加 `C3_DBG_RHS` throwaway，打印 `Case 2` 那条的 RHS AST 文本 + 命中的 getter + pendingChainObj_/lastExpr_ 现场，`--emit-c tests\ComCtlsDemo\ComCtlsDemo.vbp` 抓 `FListSubItemProp` 那条，反推 `Value`→`Header(Value)` 的来源，再据此起**能真触发**的最小 `.cls/.vbp` 夹具（含 Test-CodegenNote needle=`*_vtg = Value`/bad=含 `prop_get_Header`）+ 修 + 全 CI。
+
+**本轮 (356) 已交付**: 代码 `44b816a1` + 探针 `05fbda89` + 账本 `f6afc244`，GA 全绿（用户确认，形状门零 bless）。ComCtlsDemo 剩 7 err / 3 TU（357 LvwListItem miscompile、358 VListBox UC 事件签名、359 PPCoolBar shadow 字段档）。
