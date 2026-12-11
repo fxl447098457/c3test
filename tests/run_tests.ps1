@@ -8141,6 +8141,13 @@ Test-CodegenNote "uc_prop_get_scalar_no_unbox_shape" @("$Tests\b778_uc_prop_get_
 Test-CodegenNote "class_formal_leak_no_default_expand" @("$Tests\b779_class_formal_leak_no_default\B779.vbp") @(
     "vb6_Holder357_prop_let_Second(") @(
     "vb6_X357_prop_get_Def(Value)")
+# b780 (ComCtlsDemo VListBox FindVirtualItem cluster): a UC event parameter declared as a
+# CONCRETE scalar (Boolean) raised with a Variant-valued argument (VB6 IIf always returns
+# Variant). Before the fix the RaiseEvent arg was passed straight into the int16_t slot ->
+# cl C2440. Fix 358 unboxes VARIANT args to the declared scalar param type.
+Test-CodegenNote "uc_event_variant_scalar_param_shape" @("$Tests\b780_uc_event_variant_scalar_param\B780.vbp") @(
+    "vb6_VariantToBool(vb6_IIfVariant(") @(
+    "handler, x, vb6_IIfVariant(")
 # 账 §56.59 桶 E: 晚绑定读参与算术后，作 ByVal Variant / ParamArray 实参 ——
 # 旧发码把「推断成 Variant」当「C 值就是槽」做聚合提升，ParamArray 打包又按文本里的
 # `L"Count"` 猜成 BSTR（PhotoDemon cFileDialogVista 1256/1261 C2440）。

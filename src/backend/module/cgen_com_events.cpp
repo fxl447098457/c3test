@@ -236,6 +236,27 @@ void CCodeGen::visit(RaiseEventStmt& node) {
                 else if (pCType == "BSTR")
                     argVal = "vb6_ComCallBSTR(" + argVal.substr(12);
             }
+            // 第358刀: 事件形参声明为**具体标量** (Boolean/Integer/Long/Double/Single/Byte),
+            // 而实参是一枚 **VARIANT 值** (VB6 里恒返回 Variant 的 IIf(...) 等) 时, 上面四支
+            // 都不管 ⇒ VARIANT 结构体直接塞给标量形参 ⇒ C2440 (ComCtlsDemo VListBox.ctl:2097
+            // `RaiseEvent FindVirtualItem(..., IIf(wMsg = LB_FINDSTRING, True, False), ...)`
+            // 传给事件声明的 `Partial As Boolean` ⇒ VListBox.c:4061 VARIANT→int16_t).
+            // 与 Fix 084k/228 同口径: 闸收在「形参是标量 ∧ 实参必是槽 (isVariantSlot)」这一格
+            // —— 那一格当前**必然** C2440, 故包上 unbox 只可能坏→好, 不改任何已能编过的组合。
+            // Boolean 与 Integer 原生同为 int16_t (cgen_base_type.cpp:46/30), 光看 C 型分不开
+            // ⇒ 按形参声明档 (typeSys_.resolveTypeName) 选对出口。
+            else if (isVariantSlot(argVal, nullptr)) {
+                Vb6Type pvt362 = Vb6Type::Variant;
+                if (param->asType && param->asType->kind == ASTNodeKind::SimpleTypeRef)
+                    pvt362 = typeSys_.resolveTypeName(
+                        static_cast<SimpleTypeRef&>(*param->asType).name);
+                if (pvt362 == Vb6Type::Boolean)      argVal = "vb6_VariantToBool("   + argVal + ")";
+                else if (pvt362 == Vb6Type::Integer) argVal = "(int16_t)vb6_VariantToLong(" + argVal + ")";
+                else if (pvt362 == Vb6Type::Long)    argVal = "vb6_VariantToLong("   + argVal + ")";
+                else if (pvt362 == Vb6Type::Double)  argVal = "vb6_VariantToDouble(" + argVal + ")";
+                else if (pvt362 == Vb6Type::Single)  argVal = "(float)vb6_VariantToDouble(" + argVal + ")";
+                else if (pvt362 == Vb6Type::Byte)    argVal = "(uint8_t)vb6_VariantToLong(" + argVal + ")";
+            }
         }
         call += ", " + argVal;
     }
