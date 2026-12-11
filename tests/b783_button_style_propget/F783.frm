@@ -1,6 +1,6 @@
 VERSION 5.00
 Begin VB.Form F783 
-   Caption         =   "B783 Style Test"
+   Caption         =   "B783"
    ClientHeight    =   765
    ClientLeft      =   120
    ClientTop       =   465
@@ -31,10 +31,9 @@ Private Sub Form_Load()
     Dim s As Long
     s = obj.Style
     If s = 0 Then
-        Open App.Path & "\b783.txt" For Output As #1
-        Print #1, "B783-PASS"
-        Close #1
+        Debug.Print "B783-PASS"
+    Else
+        Debug.Print "B783-FAIL:" & s
     End If
-    Me.Hide
     Unload Me
 End Sub
