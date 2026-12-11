@@ -233,3 +233,19 @@ for (const auto& c : ivrefNames) {
 **登记/护栏**: B05 注释改动只在"target 含内层 `/* */`"时移动发码 (多数工程 target 是裸标识符 → `c3cmt` 恒等 → 产物不动), 门控窄 (同 §56.41 口径)。受影响 emit-manifest 行待 push 后从 CI ci/emit-manifest `rebless_emit_manifest.ps1 -Bless` 登记。naive 最小靶难复现 (需 With+objfield+B05 释放路径且目标带内联注释), 与 354 同, 拿真 ComCtlsDemo 在位验。
 
 **下一步 (ComCtlsDemo 提速续)**: 剩 4 TU 攻 VARIANT→具体实参/槽"缺 unbox/unwrap"那一族 (#3/#4/#5 同向, b778 反方向的补集) + PPCoolBarBands shadow 字段档 (#2)。全部绿后逐 TU split-compile 归零 → ComCtlsDemo 从 `vbp_fixtures_unregistered.txt` 升 `Test-VbpBuild`。账本行 (第354/355刀) 待 GA 全绿后补。
+
+## 第356刀 分档 (2026-12-11, 现场已钉精确; 未动手 = 三个**不同** owner, 且 provenance 敏感)
+
+前表把 #3/#4/#5 记成"同一族 unbox"是**不准**的 —— 取最新产物精确现场 = 三处不同 coercion 上下文, 需**分刀**:
+
+| 现场 (精确发码) | coercion | 复现状态 |
+|---|---|---|
+| `UpDown.c:2506` `vb6_StrCmpL(vb6_LeftV(VarValue, 2), vb6_BSTR_FromStr(L"0x"))` | 内置 `Left(Variant,..)` 返 VARIANT → 传给收 `const wchar_t*` 的调用形参, **漏 `vb6_CStr`** | ✗ naive 全不复现: 形参 Variant / 局部 Dim Variant / `CallByName`+`On Error` 三版 `.bas` 里都**正确包** `vb6_CStr(vb6_VariantFromValue(vb6_LeftV(...)))` ⇒ 触发比"同 sub 内该目标变量被 Variant 源反复赋值 (CallByName×2) + Select Case VarType + CLng"更窄, 需 b778 式**在位插桩** (throwaway 打印 call-arg coercion 那一站 `cgen_expr_call_conv_cstr.inc` / StrCmp 参数装配的判据输入 + 用真 ComCtlsDemo emit 抓那条) |
+| `LvwListItem.c:791/798` `vb6_LvwGroup_prop_get_Header(Value /* VARIANT */)` | VARIANT 传给对象返回属性 getter 的 `vb6_cls_LvwGroup*` 形参, **缺 unwrap** (Set/对象档) | 未测 (需 ShadowListSubItem + With + Header 属性链) |
+| `VListBox.c:4061` `onFindVirtualItem(handler, vb6_CLng(wParam), SearchText, vb6_IIfVariant(... /*VARIANT*/), &(Result /*int16*/))` | UC 事件 sink 回调: VARIANT 结果进 int16 事件形参 (或 int16 交 VARIANT 出参) = **UC 事件签名档** | 未测 (UC 事件) |
+
+**PPCoolBarBands.c:426/513** 独立第 4 档: `vb6_IIfDouble(…, VB6_SA_AT(vb6_type_ShadowBandStruct,…).Key /*BSTR*/, NULL)` —— shadow 结构字段 `.Key` 类型档与 Double 目标混淆 (非 VARIANT→标量, 是 BSTR/void*→double), 与上三处不同, 另刀。
+
+**建议**: 第356刀**只攻 UpDown 那档** (内置 Variant 结果→具体调用实参的 coercion), 因它是通用路 (非 UC/事件专属), 杠杆最大; 先做**在位插桩** (`C3_DBG_UNBOX` 式一次性分支打在 call-arg 的 `vb6_CStr`/unbox 判定处) + `--emit-c tests\ComCtlsDemo\ComCtlsDemo.vbp` 抓 `StrCmpL(vb6_LeftV(...))` 那条的判定输入, 反推能真触发最小靶, 再修 —— 别拿三处硬凑一刀。会话已长, 此刀宜新线程执行 (探针既有教训: 勿在长会话尾部仓促改 broad cgen)。
+
+**本轮 (354/355) 已交付**: 提交 `544f63aa`(354) / `00b2fcaa`(355) + 探针 `afddd245`/`c3c5dc45`/`4a15c412`, 已推 github/dev。ComCtlsDemo 19→8, ListView.c 归零。待: CI 出 `ci/emit-manifest` 后 `rebless_emit_manifest.ps1 -Bless` 登记 354/355 影响的行 (门控窄, 只动"UDT 块含 vb6_ivref_" / "B05 target 含内层注释"的发码); 账本第354/355刀行待 GA 全绿补。
