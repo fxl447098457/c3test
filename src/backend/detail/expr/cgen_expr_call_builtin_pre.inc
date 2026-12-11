@@ -184,7 +184,9 @@
             // PropShadowBands(i).Key, vbNullString)` 两支都是 String, 却因文本没命中 BSTR
             // 名单, 坠到下面 line 238 的 `.find('.')!=npos` (把成员点当小数点) -> IIfDouble
             // -> BSTR/NULL 喂 double 实参 -> C2440。补一条按 AST 声明档 (inferExprType) 的
-            // String 判定, 让两支只要有一支静态是 String 就落 IIfBSTR。与 Fix 046/§11.257 同口径。
+            // String 判定, 但要求**两支都是 String** 才落 IIfBSTR; 混型 (一支 String 一支 Double,
+            // 如 ucTreeViewPlus `IIf(IsNumeric(.Text), Val(.Text), .Text)`) 留给原路, 否则 double
+            // 的 Val() 塞进 BSTR 形参 C2440。与 Fix 046/§11.257 同口径。
             auto iifArgIsStr = [&](int idx) -> bool {
                 return idx < (int)node.positional.size() && node.positional[idx]
                     && inferExprType(*node.positional[idx]) == Vb6Type::String;
@@ -225,8 +227,7 @@
                         return static_cast<const LiteralExpr&>(*a).literalKind == LiteralKind::Null;
                     return false;
                 };
-                const bool iifBstrAny = isBstrResult(trueVal) || isBstrResult(falseVal)
-                    || iifArgIsStr(1) || iifArgIsStr(2);
+                const bool iifBstrAny = isBstrResult(trueVal) || isBstrResult(falseVal);
                 const bool iifNarrowDiff =
                     isNarrowIntExpr(node.positional[1].get()) != isNarrowIntExpr(node.positional[2].get());
                 // §11.257 (第二百七十五刀): 任一支是 **Boolean** 也要走 Variant 那一形 ——
@@ -244,7 +245,7 @@
                 }
             }
             if (isBstrResult(trueVal) || isBstrResult(falseVal)
-                || iifArgIsStr(1) || iifArgIsStr(2)) {
+                || (iifArgIsStr(1) && iifArgIsStr(2))) {
                 extractVariantArg(trueVal, 1, "vb6_VariantToString");
                 extractVariantArg(falseVal, 2, "vb6_VariantToString");
                 lastExpr_ = "vb6_IIfBSTR(" + cond + ", " + trueVal + ", " + falseVal + ")";

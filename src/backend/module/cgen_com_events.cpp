@@ -241,11 +241,13 @@ void CCodeGen::visit(RaiseEventStmt& node) {
             // 都不管 ⇒ VARIANT 结构体直接塞给标量形参 ⇒ C2440 (ComCtlsDemo VListBox.ctl:2097
             // `RaiseEvent FindVirtualItem(..., IIf(wMsg = LB_FINDSTRING, True, False), ...)`
             // 传给事件声明的 `Partial As Boolean` ⇒ VListBox.c:4061 VARIANT→int16_t).
-            // 与 Fix 084k/228 同口径: 闸收在「形参是标量 ∧ 实参必是槽 (isVariantSlot)」这一格
-            // —— 那一格当前**必然** C2440, 故包上 unbox 只可能坏→好, 不改任何已能编过的组合。
+            // 与 Fix 084k/228 同口径: 闸收在「形参是标量 ∧ 实参必是槽」这一格 —— 那一格
+            // 当前**必然** C2440, 故包上 unbox 只可能坏→好, 不改任何已能编过的组合。槽判据
+            // 用 AST 形 (对齐同段 BSTR 支 isVariantSlot(..., node.args[i].get())) 而非再抄一枚
+            // 文本判据 (免得踩 check_event_param_abi_authority R7 的「文本槽判据两处」哨兵)。
             // Boolean 与 Integer 原生同为 int16_t (cgen_base_type.cpp:46/30), 光看 C 型分不开
             // ⇒ 按形参声明档 (typeSys_.resolveTypeName) 选对出口。
-            else if (isVariantSlot(argVal, nullptr)) {
+            else if (isVariantSlot(argVal, node.args[i].get())) {
                 Vb6Type pvt362 = Vb6Type::Variant;
                 if (param->asType && param->asType->kind == ASTNodeKind::SimpleTypeRef)
                     pvt362 = typeSys_.resolveTypeName(
