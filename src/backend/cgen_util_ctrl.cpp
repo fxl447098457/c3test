@@ -5451,6 +5451,12 @@ std::string CCodeGen::boxToVariant(Expr* expr, const std::string& cExpr) const {
                    + mapSaElemType(e199) + ")";
         }
     }
+    // 第360刀: Nothing 字面量进 VARIANT 槽 → VT_DISPATCH|null（与 COM 路 vb6_ComPackNothing
+    // 同一语义，同一注释 §C30-10 第二十九刀）。inferExprType 对 Nothing 答 Long → 旧路发
+    // vb6_VariantLong(0) → VT_I4 → IsObject 假 → 运行期 380。窄门控：仅 LiteralKind::Nothing。
+    if (expr->kind == ASTNodeKind::LiteralExpr
+        && static_cast<const LiteralExpr&>(*expr).literalKind == LiteralKind::Nothing)
+        return "vb6_VariantObject(NULL)";
     switch (inferExprType(*expr)) {
     case Vb6Type::Integer:
         // §11.207 (第二百二十四刀): 与存储站 `case Integer` 同一行 —— 这里以前**没有**

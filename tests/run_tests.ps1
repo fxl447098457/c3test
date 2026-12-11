@@ -8155,6 +8155,7 @@ Test-CodegenNote "uc_event_variant_scalar_param_shape" @("$Tests\b780_uc_event_v
 # routing to vb6_IIfBSTR. End-to-end: compiles clean and prints the selected branch value.
 $b781Needles = @("B781-K-DONE")
 Test-Vbp 'b781_iif_udt_string_field' "$Tests\b781_iif_udt_string_field\B781.vbp" $b781Needles
+Test-Vbp 'b782_nothing_variant_dispatch' 'tests\b782_nothing_variant_dispatch\B782.vbp' 'B782-PASS'
 # 账 §56.59 桶 E: 晚绑定读参与算术后，作 ByVal Variant / ParamArray 实参 ——
 # 旧发码把「推断成 Variant」当「C 值就是槽」做聚合提升，ParamArray 打包又按文本里的
 # `L"Count"` 猜成 BSTR（PhotoDemon cFileDialogVista 1256/1261 C2440）。
