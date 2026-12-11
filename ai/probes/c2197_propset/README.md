@@ -218,3 +218,18 @@ for (const auto& c : ivrefNames) {
 **剩 4 条 = 独立新缺陷 (→ 第355刀)**: `cgen_iface_vtbl.cpp:1415` `c_.emitLine("{  /* tB Interface B05: Set " + target + " (refcounted) */");` —— `target` 自带内联注释 `_vb6_with_510->pvData  /* udt objfield vb6_cls_ISubclass* */`, 其内层 `*/` **提前闭合**外层 `/* ... */` → ` (refcounted) */` 泄成代码 → C2065 `refcounted` / C2059 `/` → 连带 9792 的 `__ivold10` 声明行被带崩 → 9795 C2065 `__ivold10` + C2223 `->vt`。**修向** = B05 那几处 (`cgen_iface_vtbl.cpp:1415`, `cgen_setlet_set_prop.inc:1027/1105`, 以及所有把带注释的 expr 塞进 `/* */` 的注释拼装) 先把 expr 里的 `/* */` 剥掉 (或外层改 `//` 行注释) 再拼; 同族 §56.41 的 sibling。naive 复现同样难 (需 With+objfield+B05 释放路径), 拿真产物验。
 
 **登记**: ComCtlsDemo 的 emit-manifest 行会随本刀变 (ListView.h 顶部多 ivref typedef → 若其计入工程级 emit 则 sha/bytes 移动) + 任何"UDT 块含 vb6_ivref_"的门内工程 → 待 push 后按 CI ci/emit-manifest `rebless_emit_manifest.ps1 -Bless` 登记 (b778 同流程)。
+
+## 第355刀 落地 (2026-12-11, 已验证) = B05 注释嵌套: 拼进 `/* */` 的目标串先剥内层注释定界符
+
+三处 `B05: Set` emit 全覆盖 (grep `B05: Set ` 只剩源码注释行 259, 非发码):
+- `cgen_iface_vtbl.cpp` `emitIvrefRefSet` (唯一主人) @1430: 加**文件级 static** `c3cmtInner(s)` 剥 `/*` `*/`, `"{  /* tB Interface B05: Set " + c3cmtInner(target) + " (refcounted) */"`。
+- `cgen_setlet_set_prop.inc` (在 `cgen_setlet.cpp` 函数体内 include) @1040/@1118: 因 .inc 起始即在函数体 (不能放文件级 static), 用**就近 lambda** `c3cmt` 同样剥 `/*` `*/`。
+仅作用**注释行**; 目标在**代码行** (1417/1418/1030/1031/1108/1110 等) 仍原样发 (`x /*c*/ = y` 合法)。纯文本机械处理, 不碰类型/符号权威。
+
+**未加 CCodeGen 成员 / 未改头文件** → 无 ABI/PCH 风险, 增量构建即可 (与 354 首轮的 backend-epilogue-加成员方案对比, 那方案已回退)。
+
+**真产物验证** (重编 C3.exe, 真编 ComCtlsDemo): **ListView.c = 0 error** (9791/9795 的 refcounted/__ivold10/->vt 全消), ComCtlsDemo error-C **19→8** (354 清 7 + 355 清 4)。剩 8 条 = 4 TU: LvwListItem(2 VARIANT→类指针缺 unwrap) / PPCoolBarBands(4 shadow 字段 Double 混淆) / UpDown(1 VARIANT→BSTR 缺 unbox) / VListBox(1 VARIANT→int16 缺 unbox) —— 各自独立机制 (探针前表 #2/#3/#4/#5)。
+
+**登记/护栏**: B05 注释改动只在"target 含内层 `/* */`"时移动发码 (多数工程 target 是裸标识符 → `c3cmt` 恒等 → 产物不动), 门控窄 (同 §56.41 口径)。受影响 emit-manifest 行待 push 后从 CI ci/emit-manifest `rebless_emit_manifest.ps1 -Bless` 登记。naive 最小靶难复现 (需 With+objfield+B05 释放路径且目标带内联注释), 与 354 同, 拿真 ComCtlsDemo 在位验。
+
+**下一步 (ComCtlsDemo 提速续)**: 剩 4 TU 攻 VARIANT→具体实参/槽"缺 unbox/unwrap"那一族 (#3/#4/#5 同向, b778 反方向的补集) + PPCoolBarBands shadow 字段档 (#2)。全部绿后逐 TU split-compile 归零 → ComCtlsDemo 从 `vbp_fixtures_unregistered.txt` 升 `Test-VbpBuild`。账本行 (第354/355刀) 待 GA 全绿后补。
