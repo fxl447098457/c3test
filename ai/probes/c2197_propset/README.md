@@ -518,3 +518,43 @@ Test-Vbp b781_iif_udt_string_field (端到端, 既锁编过又锁运行值)。
 **已彻底排除（硬证据）**：通知派发 · LVGROUP/LVITEM 结构偏移（emit 布局=真 LVGROUPW）· 文本回调 · Sorted 清空（count 仍 1000）。**A 实验正面确认 GroupView 是唯一切换点。**
 
 **状态**：MainForm.frm throwaway 改动已 `git checkout` 回退；src clean；`ComCtlsDemo_NOGroupView.exe` 留在工作区根（*.exe 已 gitignore）备查，可删。
+
+## 第369刀 RichTextBox Demo 点击崩溃（初步定性，待专攻）
+
+### 现象
+MainForm 点击 "RichTextBox Demo" 按钮 → `New RichTextBoxForm` → exe 崩溃退出。
+
+### 崩溃码
+- 进程退出码 = `0xC0000409`（`__fastfail` / MSVC `/GS` 栈保护触发）
+- 实际 AV = 读 `0xFFFFFFFFFFFFFFFF`（-1 指针，即 `NULL_PTR` 在 `LongPtr` 里的无符号展开）
+- 帧 #0 rva=`0x2e3d5f`（exe 内），后续帧在 ntdll/kernel（__fastfail 路径）
+
+### 触发路径（throwaway auto-show 探针坐实，已回退）
+`New RichTextBoxForm` 时 C3 UC 生命周期：
+1. `UserControl_Initialize` → `Call RtfLoadRichedMod` → `LoadLibrary("Msftedit.dll")` — **成功**
+2. UC 子窗创建 → `CreateWindowEx(RichEdit50W)` — **成功**
+3. `UserControl_ReadProperties(Bag)` → 大量 `Bag.ReadProperty "XXX", Default` 调用
+4. trace 显示：`ComCall 'ReadProperty' rcv=<PropBag ptr> host=0 cls=` × N 次 → 中间穿插 `ComGetProp 'hFont' rcv=<font obj> isFont=1`
+5. 最后一次 `ComCall 'ReadProperty'` → **AV 读 -1 → crash**
+
+### 关键线索
+- `rcv=... host=0 cls=""` = PropBag 对象的 IDispatch 解析走 fallback 路径
+- 大量 ReadProperty 调用后某一次拿到 -1 = PropBag 内部存储结构越界/空指针
+- RichTextBox 有 **极多** ReadProperty 调用（244KB .ctl, 设计期属性 ~80+ 个）
+- 崩溃不在第一个 ReadProperty 也不在前几个（trace 有 ~10+ 次成功的 ReadProperty 后才崩）
+
+### RichTextBoxForm 结构
+- 含 UC: CoolBar1, ToolBar1, FontCombo1, FontCombo2, **RichTextBox1**(244KB .ctl)
+- Form_Load: `SetupVisualStylesFixes(Me)` + `New CommonDialog` × 3 + `GetLocaleInfo`
+- 设计期数据: `RichTextBoxForm.frx` (2090 bytes: InitBands + InitButtons + TextRTF)
+
+### 建议下一步（第369刀正式）
+1. **定位崩点**：symbolize rva `0x2e3d5f` via `ComCtlsDemo.map`（需 `C3_COM_TRACE=1` + `--verbose` 产出 map），或在 VB 源码 `UserControl_ReadProperties` 逐段 `Debug.Print`/`Open For Output` 二分确定哪条 `ReadProperty` 触发
+2. **查 PropBag 实现**：`vb6_bag_read()` / `Vb6Bag_Find()` / 数组边界 — 检查 C3 PropBag 是否对大量条目有容量限制、或某类型（`VT_DISPATCH`=StdPicture 引用型如 Font/Picture/OLE）的读取路径产 -1
+3. **查 hFont 路径**：`GetProp 'hFont'` 返回 `isFont=1` 对象 — 这个 font handle 作为 `Set Me.Font = ...` 的一部分，如果 hFont 返回的 VARIANT 是 VT_DISPATCH(9) 且 pdisp=-1 → 后续 vtable call 崩
+4. **A/B 隔离**：最小复现——一个 UC 有 `UserControl_ReadProperties` 里连续 50+ 个 `Bag.ReadProperty`，含一个 `ReadProperty "Font", Nothing` → 看是否触发同样 crash
+
+### 状态
+- src 干净，无改动
+- throwaway 探针（Startup.bas auto-show）已回退
+- 本轮确认：**不是** C3 编译期 bug，是运行期 PropBag/UC init 路径的指针安全问题
