@@ -493,3 +493,28 @@ Test-Vbp b781_iif_udt_string_field (端到端, 既锁编过又锁运行值)。
 3. 判别实验（最快）：**把 demo 的 `ListView1.Sorted=True` 或 `GroupView=True` 临时去掉**看数据是否出现 —— 若去掉 GroupView 就显示，坐实是组可见性规则；若仍不显示，则是子窗绘制/命中问题。判别实验可用一个改过的临时 .frm，不必动主夹具。
 
 **纪律**：本轮再次只拿数据、不瞎改；"iGroupId=0"及时纠正为探针偏移误读。Sorted-wipe 证伪省掉一条错误修复路。属运行期渲染/组可见线，独立于编译期类型线。
+
+### 【第368刀 · A 判别实验定论 + 机制落点锁定】GroupView OFF 一切正常 / ON 全隐藏
+
+用户在干净 366/367 C3 下跑 `ComCtlsDemo_NOGroupView.exe`（临时把 ListView1 design-time `GroupView=True`→`False`，MainForm.frm 已回退未提交）：**数据 + 图标全部正常显示，一切正常。**
+
+→ **唯一触发点 = GroupView 路径。** 非 GroupView 时 items 照常画（回调文本对、图标对），证实前面所有"派发/文本/偏移"排除是对的，问题只在 groupview 的组归属。
+
+**确切机制（读源码 + 探针数据合起来）**：
+`ListView.ctl:5162 FGroupsAdd`:
+- `.Mask = LVGF_HEADER Or LVGF_GROUPID Or LVGF_ALIGN`（含 GROUPID），`.iGroupId = NextGroupID()`（5171），`NewGroup.ID = .iGroupId`（5172）—— demo **用自己 NextGroupID() 的返回值当组 ID，不采用 LVM_INSERTGROUP 的返回值**。
+- 5199 `If This Is Nothing Then SendMessage LVM_INSERTGROUP ...`；**else 走 5207 `LVM_INSERTGROUPSORTED`**（`LVINSERTGROUPSORTED` 内嵌 `LVG` via `LSet` + `pvData As ISubclass`——**正是 354 那族结构**，ListView 有 ISubclass 故走这条）。
+- 探针实测：`LVM_INSERTGROUP` ret=**0,1,2,3**，item 经 `FListItemGroup`→LVM_SETITEM(LVIF_GROUPID) 引用 **1,2,3,4**。
+
+**根因（两条候选，需正式刀验证）**：
+1. **INSERTGROUPSORTED 路径**：`LSet .LVG = LVG` 把 LVGROUP 拷进 LVINSERTGROUPSORTED 时，若 C3 对 `LVINSERTGROUPSORTED`/`LVGROUP` 的 x64 布局或 `LSet` 语义有偏差，comctl 收到的 iGroupId 落到错误偏移/为 0 → comctl 按 0 基自动分配 0,1,2,3，与 demo 自认的 1,2,3,4 错开 → groupview 隐藏所有 item（item 引用的组不存在）。
+2. 或 **LVM_INSERTGROUP/INSERTGROUPSORTED 根本没成功建组**（返回 0,1,2,3 若实为"成功但 id 与传入不同"），且 demo 忽略返回值 → id 体系不一致。
+
+**正式 368 修法方向（新派生线程做，别在本超长会话尾改）**：
+- 先 **B 探针**：`LVM_INSERTGROUPSORTED(4255)` 也打点，dump 送进去的 `LVINSERTGROUPSORTED` 字节（尤其内嵌 LVG.iGroupId 落在哪个偏移、`pvData` 是否有效），并打 `LVM_GETGROUPCOUNT`/`LVM_GETGROUPINFO` 回读 comctl 真实登记的组 id。→ 判定是"LSet/结构 x64 布局错"还是"comctl 没采纳 id"。
+- 若布局错（最可能，同 354 族）：修 `vb6_type_LVINSERTGROUPSORTED` 的 x64 布局（`LVINSERTGROUPSORTED { LVGROUP grp; ...  }` grp 需 56 字节 + 后续 ptr 对齐）与 `LSet` 拷贝宽度。
+- 配夹具：最小 .vbp（ListView + Groups.Add + GroupView + Set .Group + LPSTR_TEXTCALLBACK），Test-Vbp 断言"LVM_GETGROUPCOUNT>0 且 item 引用组 id ∈ 已登记组"，或端到端 groupview 出组头。
+
+**已彻底排除（硬证据）**：通知派发 · LVGROUP/LVITEM 结构偏移（emit 布局=真 LVGROUPW）· 文本回调 · Sorted 清空（count 仍 1000）。**A 实验正面确认 GroupView 是唯一切换点。**
+
+**状态**：MainForm.frm throwaway 改动已 `git checkout` 回退；src clean；`ComCtlsDemo_NOGroupView.exe` 留在工作区根（*.exe 已 gitignore）备查，可删。
