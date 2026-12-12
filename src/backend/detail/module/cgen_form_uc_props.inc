@@ -79,7 +79,15 @@
     auto boxUcGetter = [](const std::string& vb, const std::string& call) -> std::string {
         if (vb == "boolean") return "vb6_VariantBool((int16_t)(" + call + "))";
         if (vb == "integer") return "vb6_VariantLong((int32_t)(" + call + "))";
-        if (vb == "long" || vb == "longptr") return "vb6_VariantLong((int32_t)(" + call + "))";
+        // 第365刀: `longptr` 不再并进 `long` 那一档。VB6 x64 上 LongPtr 是 64-bit 指针，
+        // 旧写法 `vb6_VariantLong((int32_t)(call))` 把 HBITMAP/HICON/HIMAGELIST 一类的
+        // HANDLE 截高 32 位塞进 VARIANT, 下游 `vb6_ComGetLongPtrProp` 读回来时既丢了值
+        // (真实 x64 指针高位) 又可能带上 sign 前缀。改走 _Generic 的 intptr_t 档:
+        //   x86 -> long -> vb6_VariantLong(VT_I4)  // 与 VB6 32 位语义一致
+        //   x64 -> long long -> vb6_VariantLongLong(VT_I8)  // VB6 x64 里 LongPtr 就是 VT_I8
+        // 与 vb6_ComGetLongPtrProp 的 vt==VT_I8/VT_UI8 主路径直接对上。
+        if (vb == "longptr") return "vb6_VariantFromValue((intptr_t)(" + call + "))";
+        if (vb == "long") return "vb6_VariantLong((int32_t)(" + call + "))";
         if (vb == "byte")    return "vb6_VariantByte((uint8_t)(" + call + "))";
         if (vb == "single")  return "vb6_VariantSingle((float)(" + call + "))";
         // ⚠ 账 #430(§B204)同族的**潜伏**孪生: `vb == "date"` 与 double 并列走
@@ -98,7 +106,10 @@
     auto unboxUcSetter = [](const std::string& vb, const std::string& V) -> std::string {
         if (vb == "boolean") return "(int16_t)vb6_VariantToBool(" + V + ")";
         if (vb == "integer") return "(int16_t)vb6_VariantToLong(" + V + ")";
-        if (vb == "long" || vb == "longptr") return "(int32_t)vb6_VariantToLong(" + V + ")";
+        // 第365刀: `longptr` 独立走 vb6_VariantToLongPtr (intptr_t 宽度对称)；
+        // `long` 仍是 int32 (VB6 语义)。
+        if (vb == "longptr") return "(intptr_t)vb6_VariantToLongPtr(" + V + ")";
+        if (vb == "long") return "(int32_t)vb6_VariantToLong(" + V + ")";
         if (vb == "byte")    return "(uint8_t)vb6_VariantToLong(" + V + ")";
         if (vb == "single")  return "(float)vb6_VariantToDouble(" + V + ")";
         if (vb == "double" || vb == "date") return "vb6_VariantToDouble(" + V + ")";
