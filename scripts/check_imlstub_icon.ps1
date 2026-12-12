@@ -1,4 +1,5 @@
-﻿$ErrorActionPreference = "Stop"
+﻿# Static lock: ImageList_AddIcon/ReplaceIcon stubs call ImageList_ReplaceIcon
+$ErrorActionPreference = "Stop"
 $root = Join-Path $PSScriptRoot ".."
 $f = Join-Path $root "src\rtl\core\di\vb6_di_user32_stubs.c"
 if (-not (Test-Path $f)) { Write-Host "FAIL I0: file not found"; exit 1 }
