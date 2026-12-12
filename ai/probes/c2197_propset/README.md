@@ -430,3 +430,22 @@ Test-Vbp b781_iif_udt_string_field (端到端, 既锁编过又锁运行值)。
 - **别从"消息发了+结构对了"直接猜修法**——这正是 367 首轮踩的（短超时 kill 误判）。渲染层必须先拿到 WM_NOTIFY 到达证据再定 368。
 - 367 已单独成立（真 O(N²) 慢 + 静态门锁 + GA 绿 + 账本），不回退；368 是**独立的运行期通知/绘制**问题。
 - 建议**新会话**做 368：subclass 通知派发探针（throwaway，等 notify 到达计数与行数对齐后再定性），最可能的修复族是 `NMLVDISPINFO` / `NMHDR` 的 x64 结构布局，或 subclass→ISubclass.Message 的 WM_NOTIFY 转发缺失。
+
+### 【第368刀 · 通知派发已排除】throwaway iimpl probe 实测：WM_NOTIFY **到达** 15247 次
+
+方法：throwaway 在 `cgen_iface_vtbl.cpp` 的 ISubclass `message` iimpl thunk 注入 `vb6_NotifyProbe(wMsg)`（RTL `vb6com.c` 加 env-gated fprintf，`C3_DBG_NOTIFY=1`），编 ComCtlsDemo 跑 20s 计数。**用完即回退（src 已 clean，未提交任何探针改动）。**
+
+结果（20s 窗口、进程仍活）：`[NOTIFY]` 总计 69392；按 wMsg 分布 top：
+- **wMsg=78 (WM_NOTIFY) = 15247** → **通知派发链路完好**：comctl → `aoThunk_ComCtlsSubclassProc` → `This->vt->message` → `vb6_ListView_ISubclass_Message` → `Case WM_NOTIFY` → `Case LVN_GETDISPINFOW(-177)` 全程走到。
+- 另有 4171/4179/4211/4212/4615 等 = 其它 UC 经 ISubclass.message 分发的 LVM_* 转发（非主因）。
+
+**推论（结合前两步静态核对）**：
+- 通知**到达**、且 `NMHDR`(hWndFrom/idFrom LongPtr/code) 与 `NMLVDISPINFO`(hdr+Item) 的 x64 偏移经核对与真 SDK 一致（idFrom 本就是 UINT_PTR=8B）、handler 的 `RtlMoveMemory(&NMLVDI,lParam,sizeof)` + 回写 `NMLVDI.Item.pszText` 模式正确 → **"派发断" 与 "结构偏移错" 两假设均被证伪。**
+- 367 已证 populate 全发（items1000/groups4/grouplink1000）。所以 ListView1 空 = **handler 运行了但取到/回写的文本或图标索引为空/错**，且**只在 ListView1（GroupView+Sorted）出现、ListView3 正常**。
+
+**下一步（真正的 368 候选根因，需再一轮 target probe）**——按嫌疑排序：
+1. **Sorted=True 与 shadow↔LV 下标映射**：`LvwListItems.Add:82/87` 用 `ComCtlsImlListImageIndex` 解析 Icon/SmallIcon，排序后 LV 位置 ≠ shadow 序号；LVN_GETDISPINFO 用 `Item.iItem`(排序后位置) 去 shadow 取文本可能错位/取空。→ probe 在 handler 里打 `iItem / iSubItem / Mask / 取到的 CallbackText 前几字`。
+2. **GroupView 下 item iGroupId vs 已插 group ID 不匹配** → item 落空组被隐藏。前面 raw-byte probe 见 `groupId=0`，需确认插进去的 4 个组的真实 ID 是否含 0、item 是否命中。→ probe 打 LVM_INSERTGROUP 返回的 group id + LVM_SETITEM 的 iGroupId 对齐比较。
+3. 文本回写缓冲区：`RtlMoveMemory(pszText, StrPtr(CallbackText), LenB)` 若 `cchTextMax`/缓冲区语义与 comctl 预期不符 → 空。
+
+**纪律**：本步已按用户指定方法拿到"到达次数"这一硬数据、证否了派发假设，**没有**据此瞎改产品代码（探针全回退）。368 正式修复应锁定上面 1/2 之一，先做对应 target probe 再动，配静态门/端到端夹具。属运行期渲染/索引线，独立于编译期类型线。
