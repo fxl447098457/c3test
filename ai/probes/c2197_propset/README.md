@@ -449,3 +449,24 @@ Test-Vbp b781_iif_udt_string_field (端到端, 既锁编过又锁运行值)。
 3. 文本回写缓冲区：`RtlMoveMemory(pszText, StrPtr(CallbackText), LenB)` 若 `cchTextMax`/缓冲区语义与 comctl 预期不符 → 空。
 
 **纪律**：本步已按用户指定方法拿到"到达次数"这一硬数据、证否了派发假设，**没有**据此瞎改产品代码（探针全回退）。368 正式修复应锁定上面 1/2 之一，先做对应 target probe 再动，配静态门/端到端夹具。属运行期渲染/索引线，独立于编译期类型线。
+
+### 【第368刀 · handler target probe 结果】文本回调其实**是对的** —— 断点在更后面
+
+方法：throwaway（iimpl message thunk 在调用 impl 后注入 `vb6_NotifyProbe(wMsg,(void*)lParam)`，按 x64 偏移解析 NMLVDISPINFO 回读 pszText 缓冲区；另 SendMessageW 探针打 LVM_INSERTGROUP ret + LVGROUP.iGroupId）。跑 ComCtlsDemo 15s。**用完全回退，src clean，未提交探针。**
+
+**确定结论（读的是实际缓冲区，无歧义）**：
+- LVN_GETDISPINFO handler 运行 **11684 次**，回写的文本**全对且非空**：`iItem=0→txt="item1"`、`iItem=1→txt="item2"`、`iItem=2→txt="item3"`… 11684/11684 非空。
+- → **文本回调路径完全正常**。之前"Sorted 排序导致 shadow↔下标错位取空"的假设**被证伪**：handler 拿 iItem 取到的文本是对的。
+- LVM_INSERTGROUP 发 4 次：请求 iGroupId_in=1,2,3,4（demo 自己的 1 基 ID），header 指针均非空，**返回 ret=0,1,2,3**。
+
+**不确定 / 我的探针瑕疵**：
+- SETGRPID 我读 `LVM_SETITEM` 的 iGroupId 全 =0，**很可能是我自己的偏移读错**：demo 的 `LVITEM_V60 { LVI As LVITEM; iGroupId As Long; ...}`，内嵌 `LVI`（含 4 个 LongPtr）在 x64 按 8 对齐会 pad 到 **56**，故 `iGroupId` 在**偏移 56 (u[14])**，而我读了 **52 (u[13])**=padding=0。**不能据此断言"组 ID 全 0"**。要重测必须用 u[14]。
+
+**真正的剩余谜团（下一步 target probe）**：文本对、items 插入对、组也插了 —— 那"啥都不显示"来自**更后面**。首要嫌疑：**`ListView1.Sorted = True`（line 539）在 populate 之后触发 `SortListItems`/重建**，把已插的项删除重排；若这条重建链在 C3 运行期有缺陷（删了没加回、或重建后回调索引错位），最终就是空的。其次：GroupView 下组头绘制、以及"文本回调对了但 LV 没 invalidate/重绘"。
+
+**下一步（368 真正的定位 probe，别急着改）**：
+1. 修探针偏移（iGroupId 用 u[14]/偏移56 重读，确认 item→group 到底是不是 0/是否命中已插组 id）。
+2. 在 `SortListItems` / `FListItemsSetSorted` 处 throwaway 打：Sorted=True 时对 LV 发的 LVM_DELETEALLITEMS/LVM_INSERTITEM 次数、结束后 `LVM_GETITEMCOUNT` 真实值。→ 判断"填充后又被排序清空/损坏"。
+3. 若 itemcount 最终 >0 却不显示 → 转 GroupView 绘制/失效重绘线。
+
+**纪律**：这轮又印证 367 教训——我**差点**拿"iGroupId=0"当结论，自查发现是探针偏移错，及时标为不确定。凡"计数为 0 / 值为 0"先怀疑探针口径，别直接定性。文本回调"对"这条因为读的是真实缓冲区内容、且逐条 item↔文本自洽，才敢定。
