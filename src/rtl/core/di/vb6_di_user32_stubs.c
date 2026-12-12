@@ -930,8 +930,12 @@ intptr_t __stdcall vb6_di_ImageList_Add(intptr_t hImageList, intptr_t hBmpImage,
 }
 /* ImageList_AddIcon */
 intptr_t __stdcall vb6_di_ImageList_AddIcon(intptr_t hImageList, intptr_t hIcon) {
+    hImageList = (intptr_t)(uintptr_t)(uint32_t)hImageList;
     hIcon = (intptr_t)(uintptr_t)(uint32_t)hIcon;
-    return ((intptr_t (WINAPI *)(intptr_t, intptr_t, int))ImageList_Add)(hImageList, hIcon, 0);
+    /* SDK: ImageList_AddIcon(himl, hicon) 是 ImageList_ReplaceIcon(himl, -1, hicon) 的宏.
+     * 旧实现调 ImageList_Add(himl, hIcon, 0) 是错的 (ImageList_Add 要 HBITMAP, 传 HICON
+     * 属未定义行为; 366 之后 IPicture 走 ICON 路径, 图标全线不显的回归由此触发). */
+    return ((intptr_t (WINAPI *)(intptr_t, int, HICON))ImageList_ReplaceIcon)(hImageList, -1, (HICON)hIcon);
 }
 /* ImageList_AddMasked */
 intptr_t __stdcall vb6_di_ImageList_AddMasked(intptr_t hImageList, intptr_t hBmpImage, intptr_t crMask) {
@@ -980,7 +984,11 @@ intptr_t __stdcall vb6_di_ImageList_Replace(intptr_t hImageList, intptr_t ImgInd
 }
 /* ImageList_ReplaceIcon */
 intptr_t __stdcall vb6_di_ImageList_ReplaceIcon(intptr_t hImageList, intptr_t ImgIndex, intptr_t hIcon) {
-    return ((intptr_t (WINAPI *)(intptr_t, intptr_t, intptr_t))ImageList_Replace)(hImageList, ImgIndex, hIcon);
+    hImageList = (intptr_t)(uintptr_t)(uint32_t)hImageList;
+    hIcon = (intptr_t)(uintptr_t)(uint32_t)hIcon;
+    /* 旧实现调 ImageList_Replace (要两个 HBITMAP) 而非 ImageList_ReplaceIcon (要 HICON).
+     * 之前 IPicture 都走 bitmap 分支没触发; 371 之后有真 icon, 这条也一并纠正. */
+    return ((intptr_t (WINAPI *)(intptr_t, int, HICON))ImageList_ReplaceIcon)(hImageList, (int)ImgIndex, (HICON)hIcon);
 }
 /* ImageList_SetBkColor */
 intptr_t __stdcall vb6_di_ImageList_SetBkColor(intptr_t hImageList, intptr_t ClrBk) {

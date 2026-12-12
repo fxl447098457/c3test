@@ -3454,6 +3454,19 @@ function Test-PictureIconTransparent {
         $out | Select-Object -First 8 | ForEach-Object { Write-Host "  $_" }
     }
 }
+function Test-ImageListIconStubs {
+    $script:total++
+    Write-Host -NoNewline "  [STATIC] imlstub_icon ... "
+    $out = & powershell -NoProfile -ExecutionPolicy Bypass -File "$Root\scripts\check_imlstub_icon.ps1" 2>&1
+    if ($LASTEXITCODE -eq 0) {
+        $script:pass++
+        Write-Host "PASS" -ForegroundColor Green
+    } else {
+        $script:fail++
+        Write-Host "FAIL" -ForegroundColor Red
+        $out | Select-Object -First 8 | ForEach-Object { Write-Host "  $_" }
+    }
+}
 function Test-VariantToStringAuthority {
     $script:total++
     Write-Host -NoNewline "  [STATIC] variant_to_string_authority ... "
@@ -18501,6 +18514,7 @@ if (Enter-StaticShard) { Test-DllArrayParamCensus }
     if (Enter-StaticShard) { Test-NextGroupIDZeroBased }
     if (Enter-StaticShard) { Test-PackingAlign }
     if (Enter-StaticShard) { Test-PictureIconTransparent }
+    if (Enter-StaticShard) { Test-ImageListIconStubs }
     if (Enter-StaticShard) { Test-ComValueTwinAuthority }
     if (Enter-StaticShard) { Test-ByRefElementAddressAuthority }
     if (Enter-StaticShard) { Test-ArrayLiteralVariants }
