@@ -15,10 +15,9 @@ if (-not [IO.File]::Exists($srcPath)) {
 }
 $text = [IO.File]::ReadAllText($srcPath)
 
-# boxUcGetter must have a dedicated longptr arm using VariantFromValue((intptr_t)).
 $checks = @(
-    @{ name = "L1 boxUcGetter longptr -> VariantFromValue(intptr_t)";
-       pat  = 'vb == "longptr"\) return "vb6_VariantFromValue\(\(intptr_t\)\("' },
+    @{ name = "L1 boxUcGetter longptr delegates to boxToVariant";
+       pat  = 'vb == "longptr"\)\s*return\s+boxToVariant\(' },
     @{ name = "L2 unboxUcSetter longptr -> VariantToLongPtr";
        pat  = 'vb == "longptr"\) return "\(intptr_t\)vb6_VariantToLongPtr\("' },
     @{ name = "L3 no combined 'long || longptr' shortcut in box arm";

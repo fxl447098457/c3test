@@ -5515,6 +5515,11 @@ std::string CCodeGen::boxToVariant(Expr* expr, const std::string& cExpr) const {
         // （vb6com_invoke.c 那条注释就是为这一形写的），代价是这一档看着像对象、值面全错。
         // 按 intptr_t 走宽度：x86 = long → VT_I4，正是 VB6 对 hWnd 的答案（VarType 3 / TypeName
         // "Long"）；x64 = long long → VT_I8，不截断，与 Fix 082 的 VarPtr 档同族。
+        // ⚠ 本行**就是全工程唯一一处** LongPtr 装箱的字符串模板 —— 与
+        // `check_ctrl_prop_type_authority.ps1` 的 A8 契约一致 ("exactly one site
+        // of numeric handle box")。UC 属性桥 (`cgen_form_uc_props.inc` 的
+        // `boxUcGetter`) 通过 `boxToVariant(nullptr, "(intptr_t)(...)")` 走同一枚
+        // 主人，**不许**在别处再写这份字符串。
         return "vb6_VariantFromValue((intptr_t)(" + cExpr + "))";
     default: break;
     }

@@ -76,17 +76,17 @@
             default: return std::string();
         }
     };
-    auto boxUcGetter = [](const std::string& vb, const std::string& call) -> std::string {
+    auto boxUcGetter = [this](const std::string& vb, const std::string& call) -> std::string {
         if (vb == "boolean") return "vb6_VariantBool((int16_t)(" + call + "))";
         if (vb == "integer") return "vb6_VariantLong((int32_t)(" + call + "))";
-        // 第365刀: `longptr` 不再并进 `long` 那一档。VB6 x64 上 LongPtr 是 64-bit 指针，
-        // 旧写法 `vb6_VariantLong((int32_t)(call))` 把 HBITMAP/HICON/HIMAGELIST 一类的
-        // HANDLE 截高 32 位塞进 VARIANT, 下游 `vb6_ComGetLongPtrProp` 读回来时既丢了值
-        // (真实 x64 指针高位) 又可能带上 sign 前缀。改走 _Generic 的 intptr_t 档:
-        //   x86 -> long -> vb6_VariantLong(VT_I4)  // 与 VB6 32 位语义一致
-        //   x64 -> long long -> vb6_VariantLongLong(VT_I8)  // VB6 x64 里 LongPtr 就是 VT_I8
-        // 与 vb6_ComGetLongPtrProp 的 vt==VT_I8/VT_UI8 主路径直接对上。
-        if (vb == "longptr") return "vb6_VariantFromValue((intptr_t)(" + call + "))";
+        // 第365/366刀: `longptr` 独立走唯一主人 `boxToVariant`，与 A8 "exactly one
+        // site of numeric handle box" 对齐。传一个已经 cast 到 intptr_t 的 cExpr，
+        // 由主人按 VB6 LongPtr 语义装箱: _Generic 按 intptr_t 实宽选档 (x86 VT_I4 /
+        // x64 VT_I8)，与 vb6_ComGetLongPtrProp 的 VT_I8 主路径直接对上。
+        // 旧写法把 longptr 并进 long 装成 int32 截高 32 位，HBITMAP/HICON/HIMAGELIST
+        // 全线丢失 —— ComCtlsDemo 里 ListView/Toolbar/StatusBar/Menu/TabStrip/
+        // TreeView/ImageCombo/CoolBar 图标全不显示 (第 365 刀根因)。
+        if (vb == "longptr") return boxToVariant(nullptr, "(intptr_t)(" + call + ")");
         if (vb == "long") return "vb6_VariantLong((int32_t)(" + call + "))";
         if (vb == "byte")    return "vb6_VariantByte((uint8_t)(" + call + "))";
         if (vb == "single")  return "vb6_VariantSingle((float)(" + call + "))";
