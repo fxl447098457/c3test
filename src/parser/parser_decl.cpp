@@ -74,18 +74,14 @@ DeclPtr Parser::parseDeclaration() {
         }
         case TokenKind::Type: {
             auto d = parseTypeDecl(AccessLevel::Default);
-            if (d) {
-                d->packingAlignment = pendingPackingAlign_;
-                pendingPackingAlign_ = 0;
-            }
+            // (tB fix) parseTypeDecl 内部已把 pendingPackingAlign_ 应用并清零, 这里若再取一次
+            //  会覆盖成 0 -> RichTextBox.ctl 的 [PackingAlignment(4)] Private Type REEDITSTREAM
+            //  被忽略 -> EDITSTREAM x64 布局错位 -> RichTextBox 一启动 AV __fastfail
             return d;
         }
         case TokenKind::Enum: {
             auto d = parseEnumDecl(AccessLevel::Default, false);
-            if (d) {
-                d->packingAlignment = pendingPackingAlign_;
-                pendingPackingAlign_ = 0;
-            }
+            // 同上: parseEnumDecl 内部已应用
             return d;
         }
         case TokenKind::Declare:  return parseDeclareDecl(AccessLevel::Default);
@@ -143,18 +139,12 @@ DeclPtr Parser::parseDeclaration() {
                 }
                 case TokenKind::Type: {
                     auto d = parseTypeDecl(access);
-                    if (d) {
-                        d->packingAlignment = pendingPackingAlign_;
-                        pendingPackingAlign_ = 0;
-                    }
+                    // (tB fix) parseTypeDecl 内部已把 pendingPackingAlign_ 应用并清零, 这里若再取一次会覆盖成 0
                     return d;
                 }
                 case TokenKind::Enum: {
                     auto d = parseEnumDecl(access, true);
-                    if (d) {
-                        d->packingAlignment = pendingPackingAlign_;
-                        pendingPackingAlign_ = 0;
-                    }
+                    // 同上
                     return d;
                 }
                 case TokenKind::Declare:  return parseDeclareDecl(access);

@@ -3428,6 +3428,19 @@ function Test-NextGroupIDZeroBased {
         $out | Select-Object -First 8 | ForEach-Object { Write-Host "  $_" }
     }
 }
+function Test-PackingAlign {
+    $script:total++
+    Write-Host -NoNewline "  [STATIC] packing_align ... "
+    $out = & powershell -NoProfile -ExecutionPolicy Bypass -File "$Root\scripts\check_packing_align.ps1" 2>&1
+    if ($LASTEXITCODE -eq 0) {
+        $script:pass++
+        Write-Host "PASS" -ForegroundColor Green
+    } else {
+        $script:fail++
+        Write-Host "FAIL" -ForegroundColor Red
+        $out | Select-Object -First 8 | ForEach-Object { Write-Host "  $_" }
+    }
+}
 function Test-VariantToStringAuthority {
     $script:total++
     Write-Host -NoNewline "  [STATIC] variant_to_string_authority ... "
@@ -8225,6 +8238,7 @@ $b781Needles = @("B781-K-DONE")
 Test-Vbp 'b781_iif_udt_string_field' "$Tests\b781_iif_udt_string_field\B781.vbp" $b781Needles
 Test-Vbp 'b782_nothing_variant_dispatch' 'tests\b782_nothing_variant_dispatch\B782.vbp' 'B782-PASS'
 Test-Vbp 'b783_button_style_propget' 'tests\b783_button_style_propget\B783.vbp' 'B783-PASS'
+Test-Vbp 'b786_packing_align_priv' 'tests\b786_packing_align_priv\B786.vbp' 'B786-OK'
 # 账 §56.59 桶 E: 晚绑定读参与算术后，作 ByVal Variant / ParamArray 实参 ——
 # 旧发码把「推断成 Variant」当「C 值就是槽」做聚合提升，ParamArray 打包又按文本里的
 # `L"Count"` 猜成 BSTR（PhotoDemon cFileDialogVista 1256/1261 C2440）。
@@ -18472,6 +18486,7 @@ if (Enter-StaticShard) { Test-DllArrayParamCensus }
     if (Enter-StaticShard) { Test-UcLongPtrBoxing }
     if (Enter-StaticShard) { Test-ControlsEnumSnapshot }
     if (Enter-StaticShard) { Test-NextGroupIDZeroBased }
+    if (Enter-StaticShard) { Test-PackingAlign }
     if (Enter-StaticShard) { Test-ComValueTwinAuthority }
     if (Enter-StaticShard) { Test-ByRefElementAddressAuthority }
     if (Enter-StaticShard) { Test-ArrayLiteralVariants }
