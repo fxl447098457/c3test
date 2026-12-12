@@ -558,3 +558,45 @@ MainForm 点击 "RichTextBox Demo" 按钮 → `New RichTextBoxForm` → exe 崩�
 - src 干净，无改动
 - throwaway 探针（Startup.bas auto-show）已回退
 - 本轮确认：**不是** C3 编译期 bug，是运行期 PropBag/UC init 路径的指针安全问题
+
+## 第373刀 CoolBar1 里 Command4/CheckBoxW1 不显示（诊断完成，修法留给下轮）
+
+### 现象
+ComCtlsDemo MainForm 里 `CoolBar1` 有 3 个 band：ImageCombo1 / CheckBoxW1 / Command4。运行只 ImageCombo1 出现，其它 2 个不显示。
+
+### 关键 trace（throwaway file-log，已回退）
+在 `CbrBand.Property Get Child`（`CbrBand.cls:121` 的 `Case vbString` 分支）里加日志显示：
+```
+Get Child for name=[CheckBoxW1] iter ProperName=[]        ← 空, 集合返回 1 项空
+Get Child for name=[ImageCombo1] iter ProperName=[]      ← 空
+Get Child for name=[Command4] iter ProperName=[]         ← 空
+```
+但**同一次运行**里别的地方（TimerImageList_Timer 等）看到 `Command4 => Command4`, `CheckBoxW1 => CheckBoxW1`, `ImageCombo1 => ImageCombo1` 的匹配 — 意味着 ContainedControls 集合本身能装这 3 个控件，问题在**归属窗口取错**。
+
+### 根因（架构层）
+`src/rtl/core/vb6forms/uc/uc_controls.c:36`：
+```c
+void* vb6_UserControl_ContainedControls = (void*)&g_uc_controls_singleton;
+```
+是进程级单例。`vb6_uc_controlsForm(coll)` (line 38) 在 `coll->formHwnd == 0` 时回落到 `vb6_ucCurrent->hwnd`。
+
+`vb6_ucCurrent` 由 `vb6_UC_PushInstance(me)` 维护（uc_hostmodel_getprop 等入口 push）。但 **`ShadowCoolBar.ContainedControls` 是跨对象属性访问**：调用点在 `CbrBand`（一个 class）里，`vb6_ucCurrent` 未必是 `ShadowCoolBar`。所以 CoolBar1 的 ContainedControls 拿的是**别的** UC 的 formHwnd 集合 → 找不到目标控件。
+
+### 修向（不是快刀，是新一层）
+1. **cgen 层**：`SomeUCObj.ContainedControls` / `.Controls` / `.ParentControls` 这类"集合类属性访问"，emit 时把**接收者的实例指针**传给 accessor，让 `vb6_uc_controlsForm` 用 `SomeUCObj->hwnd` 而不是 `vb6_ucCurrent`。
+2. **RTL 层**：`vb6_UC_Controls(me)` / `vb6_UC_ContainedControls(me)` 接受一个 `void* self` 参数（现在是 void 返回全局指针）；集合的 formHwnd 由 self 派生。
+3. **回归锁**：跨 UC 集合属性 fixture — vbp 里一个 UC 内部持有另一个 UC，通过 class 方法访问后者 `ContainedControls`。断言集合 size 与被访问 UC 的 child 数一致。
+
+### 现状
+- src/tests clean（throwaway 已 `git checkout --` 回退）
+- CoolBar 布局作为**已知限制**：不影响其他 UC 使用（ImageCombo1 恰好被 singleton 认到是因为它当前是 `vb6_ucCurrent` 或者别的巧合）
+- 用户报告 "CheckBoxW1 和 Command4 都不显示" 的根源在此
+- **建议下一轮专攻**：架构层"跨 UC 集合属性绑定"
+
+### 相关但独立的既有修复
+- 367 `ControlsEnumInit 快照 O(1)` 修的是 `For Each` 里 `EnumNext` 反复 collectChildren 的性能
+- 368 `NextGroupID 0-based` 修的是 ListView GroupView
+- 370 `DrawPanel On Error` 修的是 StatusBar 文本被 RenderPicture 吞
+- 371 revert `make_picture icon-first` 修的是 ImageList 全线图标回归
+
+373（本条）**是新一层的接收者绑定 bug**，不是上面任何一条的重演。
