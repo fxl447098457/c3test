@@ -390,3 +390,25 @@ Test-Vbp b781_iif_udt_string_field (端到端, 既锁编过又锁运行值)。
 - 这是**运行期**线，不同于 354–366 的编译期类型线。别把 SendMessage/通知类改动塞进"类型 oracle"专刀。
 - 任何宽改动前先拿真触发靶（ComCtlsDemo 现场 + 最小 vbp 双验），按 AGENTS.md 五步闭环走。
 - 本探针用到的 SendMessageW fprintf 探针是 throwaway，已 `git checkout src/rtl/core/di/vb6_di_user32_stubs.c` 回退，**未提交任何 src 改动**。
+
+### 【订正 + 定性完成 · 第367刀】不是渲染/结构 bug，是 For Each O(n²) 性能病
+
+上文"(A) 4099=0"是**把进程在 7s 就 kill 造成的计时假象**——1000 项循环 + 排序 + LVN 回调极慢，7s 时根本没跑完、timer 也还没 fire。延长到 45s 复验（同 C3_DBG_LVADD 探针）：
+
+- INSERTITEMW(4173) = **1000**（全部 ret=有效下标 0..999，无 -1）→ items **全部成功插入**。
+- INSERTGROUP(4241) = 4（ret=0..3 成功）、SETITEM(4172)=1000、SETIMAGELIST(4099) 对 ListView1 也 **fire=1**。
+- 即：**数据/分组/图标消息全都发了、全都成功**，只是整轮要 ~40s。用户"只看到列头"= 正常等待时长内还没填充完，不是不填。
+
+**真正的根因（代码坐实）**：`vb6_UC_ControlsEnumNext`（`uc_controls.c:299-318`）**每取一个元素就重跑一次 `vb6_uc_collectChildren`**（line 305）。而 `collectChildren` 每次都要遍历全局 `vb6_ucHo` 宿主表（整窗所有 UC）+ `GetWindow` 枚举子窗 + `OcxHost_CollectWindowless`。于是：
+- 单次 `For Each x In UserControl.ParentControls` = **O(N²)**（N 子控件，每步重建整表）。
+- 探针实测 `vb6_UC_ParentControls` getter 被调 **304,487 次**（ListView 逐 item 的通知/属性链反复进入这个 For Each 族）。
+- VB6 的集合枚举器在建 enum 时**快照一次**元素列表；C3 每步重算 → 慢到 1000 项要 40s。
+
+**修复方向（局部、语义安全，blast radius 中）**：把子控件列表在 `vb6_UC_ControlsEnumInit` 时**快照进枚举器**（现在枚举器只有 `[coll, index]` 两格，扩成存 kids[] 数组 + count），`EnumNext` 变成 O(1) 递增。风险点：快照后循环中若增删子控件不会反映——但 VB6 的 IEnumVARIANT 同样是一次快照语义，且这些 For Each 都只读不改集合，安全。
+
+**开刀前置（别在长会话尾直接改）**：
+1. 造**可计时的回归夹具**：一个 .frm 放 ~40 个控件 + 一个 UC 里 `For Each In UserControl.ParentControls`，Test-Vbp 里用 `Timer` 前后夹一段并断言"完成/未超时"，或直接断言枚举器快照行为（`check_*_authority` 式静态检：`ControlsEnumNext` body 里**不得**再调 `collectChildren`）。
+2. A/B：旧 = O(n²)（大数据集超时/静态检红），新 = 快照（秒级/绿）。
+3. 静态检优先（最廉价的回归锁，不依赖计时抖动）：钉死"EnumInit 里做快照、EnumNext 不再 collectChildren"。
+
+**注意**：这是运行期性能线，独立于 354–366 编译期类型线；`For Each Controls` 被多工程使用（CheckBoxW/StatusBar/ucTabStrip 等），改动要全 CI 兜。
