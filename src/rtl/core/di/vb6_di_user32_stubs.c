@@ -917,14 +917,25 @@ intptr_t __stdcall vb6_di_GetWindowThreadProcessId(intptr_t hWnd, intptr_t lpdwP
 }
 /* ImageList_Add */
 intptr_t __stdcall vb6_di_ImageList_Add(intptr_t hImageList, intptr_t hBmpImage, intptr_t hBMMask) {
+    /* 第364刀: VB 的 StdPicture.Handle 是 OLE_HANDLE (uint32, 非 LONG);
+     * .ctl 里 `ImageList_Add himl, Picture.Handle, 0` 走 VB Long → LongPtr
+     * 的 widening 会被 sign-extend (bit31=1 → 高 32 位全 F)。Windows x64 保证
+     * HBITMAP 都在低 4GB 内 (MS docs: "handles are meaningful only in the
+     * low 24 bits") —— 在 DI 层 zero-extend 三个句柄参数, 修 ComCtlsDemo 里
+     * 所有 ImageList 关联的图标 (ListView/Toolbar/StatusBar/Menu/TabStrip/
+     * TreeView/ImageCombo/CoolBar) 全线不显示。 */
+    hBmpImage = (intptr_t)(uintptr_t)(uint32_t)hBmpImage;
+    hBMMask   = (intptr_t)(uintptr_t)(uint32_t)hBMMask;
     return ((intptr_t (WINAPI *)(intptr_t, intptr_t, intptr_t))ImageList_Add)(hImageList, hBmpImage, hBMMask);
 }
 /* ImageList_AddIcon */
 intptr_t __stdcall vb6_di_ImageList_AddIcon(intptr_t hImageList, intptr_t hIcon) {
+    hIcon = (intptr_t)(uintptr_t)(uint32_t)hIcon;
     return ((intptr_t (WINAPI *)(intptr_t, intptr_t, int))ImageList_Add)(hImageList, hIcon, 0);
 }
 /* ImageList_AddMasked */
 intptr_t __stdcall vb6_di_ImageList_AddMasked(intptr_t hImageList, intptr_t hBmpImage, intptr_t crMask) {
+    hBmpImage = (intptr_t)(uintptr_t)(uint32_t)hBmpImage;
     return ((intptr_t (WINAPI *)(intptr_t, intptr_t, intptr_t))ImageList_AddMasked)(hImageList, hBmpImage, crMask);
 }
 /* ImageList_Copy */
