@@ -1202,6 +1202,16 @@ bool Driver::runLinker(const CompileOptions& options, const std::string& outputD
                          << " publicKeyToken=\"6595b64144ccf1df\" language=\"*\" />\n";
                 maniFile << "    </dependentAssembly>\n";
                 maniFile << "  </dependency>\n";
+                // 第363刀: DPI-aware (System)。VB6 IDE 生成的 manifest 一直带这一段
+                // (实测参考样本 D:\vb_yqt4qPac\ComCtlsDemo\ComCtlsDemo.exe 偏移 5060936)，
+                // C3 之前只有 comctl6 那一档 ⇒ 高 DPI 屏上 VB6 版清晰、C3 版被位图拉伸发糊。
+                // 值选 "true" (= System Aware，与 VB6 一致)；Per-Monitor v2 需要 v4 命名空间
+                // 且 VB6 从未发过，不越权。
+                maniFile << "  <application xmlns=\"urn:schemas-microsoft-com:asm.v3\">\n";
+                maniFile << "    <windowsSettings>\n";
+                maniFile << "      <dpiAware xmlns=\"http://schemas.microsoft.com/SMI/2005/WindowsSettings\">true</dpiAware>\n";
+                maniFile << "    </windowsSettings>\n";
+                maniFile << "  </application>\n";
                 maniFile << "</assembly>\n";
             }
         }
