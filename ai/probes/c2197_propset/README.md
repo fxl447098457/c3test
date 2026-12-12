@@ -470,3 +470,26 @@ Test-Vbp b781_iif_udt_string_field (端到端, 既锁编过又锁运行值)。
 3. 若 itemcount 最终 >0 却不显示 → 转 GroupView 绘制/失效重绘线。
 
 **纪律**：这轮又印证 367 教训——我**差点**拿"iGroupId=0"当结论，自查发现是探针偏移错，及时标为不确定。凡"计数为 0 / 值为 0"先怀疑探针口径，别直接定性。文本回调"对"这条因为读的是真实缓冲区内容、且逐条 item↔文本自洽，才敢定。
+
+### 【第368刀 · Sorted-wipe 假设被证伪 + 范围大幅收窄】
+
+用户指定 probe 结果（ListView1 = hwnd 000C05F4）：
+- `[COUNT] ret=1000` 在 SORT 时刻 → **populate 后 1000 项都在**。
+- `[SORT]` LVM_SORTITEMSEX 发 1 次（`SortListItems` 用**就地排序**，非 delete+reinsert）。
+- ListView1 **没有** DELALL（有 DELALL 的是别的 hwnd C061E/1D061A，count 0/1）。
+- **→ "Sorted=True 把项重建清空" 假设被证伪。**
+
+`iGroupId` 用修正偏移 u[14]（`LVITEM_V60` 内嵌 LVI 在 x64 pad 到 56，iGroupId@56）重读：items 分到 **1,2,3,4 各 250** —— 分组关联**正确**（前一轮 u[13]=0 确系我偏移读错 padding，已澄清）。
+
+**静态核对**：emit 的 `vb6_type_LVGROUP` 字段布局 = 真 `LVGROUPW` x64（cbSize0 Mask4 pszHeader8 cchHeader16 pszFooter24 cchFooter32 iGroupId36 stateMask40 state44 uAlign48），MSVC 对 `intptr_t` 自动 8 对齐无误 → **不是 UDT 布局 bug**（354 那一族的坑这里不复发）。且 INSGRP 探针实证 demo 传入 `iGroupId=1,2,3,4` + `mask=0x19`(含 LVGF_GROUPID)。
+
+**唯一残留异常**：LVM_INSERTGROUP **返回 0,1,2,3**，而 item 引用 **1,2,3,4**。若 ret 真是"组 ID"→ item 引用的组与实插组错位 → GroupView 下无匹配组的 item 被隐藏（Vista groupview 语义）。但 LVM_INSERTGROUP 返回值语义本身存疑（部分 comctl 版返回插入索引而非 id；若如此则 id 仍是 1,2,3,4、无错位）。**不能据 ret 断定**。
+
+**已排除清单**（都有硬证据）：通知派发断? 否(15247 到达)。结构偏移错? 否(LVGROUP/LVITEM 布局正确)。文本回调错? 否(回读缓冲区逐条自洽)。Sorted 清空? 否(count 仍 1000、无 DELALL)。
+
+**下一步（换角度，别再在 SendMessage 计数上打转）**：items 存在、文本对、组也插了却不显示 → 需查
+1. **GroupView 到底开没开 + 组头为何不绘**：probe `LVM_SETGROUPVIEW(4231)`/`LVM_HASGROUP` 与 `LVM_GETGROUPCOUNT` 真实值；确认 4 组真进了 comctl 的组表（若 LVM_INSERTGROUP 其实失败/被忽略，则 GroupView=True + 无可见组 = 全部 item 藏起来）。
+2. **ListView1 内层子窗可见性/尺寸/重绘**：`Redraw=True` 后有没有 Invalidate；内层 SysListView32 的 GetWindowRect/IsWindowVisible。
+3. 判别实验（最快）：**把 demo 的 `ListView1.Sorted=True` 或 `GroupView=True` 临时去掉**看数据是否出现 —— 若去掉 GroupView 就显示，坐实是组可见性规则；若仍不显示，则是子窗绘制/命中问题。判别实验可用一个改过的临时 .frm，不必动主夹具。
+
+**纪律**：本轮再次只拿数据、不瞎改；"iGroupId=0"及时纠正为探针偏移误读。Sorted-wipe 证伪省掉一条错误修复路。属运行期渲染/组可见线，独立于编译期类型线。
