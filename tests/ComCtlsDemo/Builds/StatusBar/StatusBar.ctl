@@ -1945,6 +1945,11 @@ End Sub
 
 Private Sub DrawPanel(ByVal Index As Long, ByVal hDC As LongPtr, ByRef RC As RECT)
 If StatusBarHandle <> NULL_PTR Then
+    ' tB: 若 Picture.Render 抛错 (C3 的 IPicture 实现在 x64 下 Render 未必完整),
+    ' 不能连带把 TextOut 也吞了 — 整个 DrawPanel 用 On Error Resume Next 兜住,
+    ' 保证 panel text 始终能画出来 (ComCtlsDemo StatusBar Panel 1 的 "Test" 文本
+    ' + 图标都因这个 bug 完全不显)。
+    On Error Resume Next
     Dim Text As String, Size As SIZEAPI, OldTextAlign As Long, OldBkMode As Long, OldTextColor As Long, hFontOld As LongPtr
     With PropShadowPanels(Index)
     Call GetDisplayText(Index, Text, .Enabled)
