@@ -348,7 +348,84 @@ static void* vb6_bag_make_picture(const uint8_t* p, uint32_t n) {
     }
 
     void* bitsPtr = NULL;
-    HBITMAP hbm;
+    HBITMAP hbm = NULL;
+    HICON   hIcon = NULL;
+
+    /* 第371刀: DDB+AND-mask 图片优先构造真 HICON (CreateIconIndirect) 而非
+     * 24bpp DIB with 银灰烘焙 —— 银灰方案里"透明"是画上去的颜色, 与背景色不同
+     * 就露馅; 真 HICON 带 AND 掩码, IPicture.Type = vbPicTypeIcon 时
+     * DrawPanel 走 DrawIconEx 分支, 由 comctl32/GDI 做真透明, 与 ListView1 通过
+     * LVM_SETIMAGELIST 用 HIMAGELIST 原生绘制的观感一致。
+     * 失败 (bits>8 或 CreateIconIndirect 拒) 回落到原 24bpp 银灰路径。 */
+    if (hasMask && halfHeight && w > 0 && imgH > 0) {
+        BITMAPINFO bi24; memset(&bi24, 0, sizeof(bi24));
+        bi24.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bi24.bmiHeader.biWidth = w;
+        bi24.bmiHeader.biHeight = (LONG)imgH;   /* 正 = 自下而上, 与色行/掩码行同序 */
+        bi24.bmiHeader.biPlanes = 1;
+        bi24.bmiHeader.biBitCount = 24;
+        bi24.bmiHeader.biCompression = BI_RGB;
+        void* colorBits = NULL;
+        HBITMAP hbmColor = CreateDIBSection(NULL, &bi24, DIB_RGB_COLORS, &colorBits, NULL, 0);
+
+        BITMAPINFO bi1; memset(&bi1, 0, sizeof(bi1));
+        bi1.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bi1.bmiHeader.biWidth = w;
+        bi1.bmiHeader.biHeight = (LONG)imgH;
+        bi1.bmiHeader.biPlanes = 1;
+        bi1.bmiHeader.biBitCount = 1;
+        bi1.bmiHeader.biCompression = BI_RGB;
+        void* mBits = NULL;
+        HBITMAP hbmMask = CreateDIBSection(NULL, &bi1, DIB_RGB_COLORS, &mBits, NULL, 0);
+
+        if (hbmColor && colorBits && hbmMask && mBits) {
+            const uint8_t* pal = dib + 40;
+            const uint8_t* srcC = dib + hdrTotal;
+            const uint8_t* mskS = srcC + colourHalf;
+            uint32_t cStrideOut = (((uint32_t)w * 24u) + 31u) / 32u * 4u;
+            uint32_t mStrideOut = (((uint32_t)w + 31u) / 32u) * 4u;
+            uint8_t* cDst = (uint8_t*)colorBits;
+            uint8_t* mDst = (uint8_t*)mBits;
+            for (uint32_t r = 0; r < imgH; r++) {
+                const uint8_t* line = srcC + (size_t)r * stride;
+                const uint8_t* mskRow = mskS + (size_t)r * maskStride;
+                uint8_t* cOut = cDst + (size_t)r * cStrideOut;
+                uint8_t* mOut = mDst + (size_t)r * mStrideOut;
+                memset(mOut, 0, mStrideOut);
+                for (int32_t x = 0; x < w; x++) {
+                    uint8_t bit = (uint8_t)((mskRow[x / 8] >> (7 - (x % 8))) & 1);
+                    if (bit) mOut[x / 8] |= (uint8_t)(1u << (7 - (x % 8)));
+                    uint8_t r8 = 0, g8 = 0, b8 = 0;
+                    if (!bit) {
+                        if (bits <= 8) {
+                            int pxPerByte = 8 / (int)bits;
+                            int shift = 8 - (int)bits - (x % pxPerByte) * (int)bits;
+                            uint32_t idx = (uint32_t)((line[x / pxPerByte] >> shift)
+                                                      & ((1u << bits) - 1u));
+                            if (idx < palEntry) {
+                                b8 = pal[idx*4+0]; g8 = pal[idx*4+1]; r8 = pal[idx*4+2];
+                            }
+                        } else {
+                            size_t bo = (size_t)x * (bits / 8u);
+                            b8 = line[bo+0]; g8 = line[bo+1]; r8 = line[bo+2];
+                        }
+                    }
+                    cOut[x*3+0] = b8; cOut[x*3+1] = g8; cOut[x*3+2] = r8;
+                }
+            }
+            ICONINFO ii; memset(&ii, 0, sizeof(ii));
+            ii.fIcon    = TRUE;
+            ii.xHotspot = 0;
+            ii.yHotspot = 0;
+            ii.hbmMask  = hbmMask;
+            ii.hbmColor = hbmColor;
+            hIcon = CreateIconIndirect(&ii);
+        }
+        if (hbmColor) DeleteObject(hbmColor);
+        if (hbmMask)  DeleteObject(hbmMask);
+    }
+
+    if (!hIcon) {
     if (!halfHeight) {
         hbm = CreateDIBSection(NULL, (BITMAPINFO*)dib, DIB_RGB_COLORS, &bitsPtr, NULL, 0);
         if (!hbm || !bitsPtr) { if (hbm) DeleteObject(hbm); return NULL; }
@@ -418,13 +495,19 @@ static void* vb6_bag_make_picture(const uint8_t* p, uint32_t n) {
             }
         }
     }
+    }   /* end if (!hIcon) bitmap fallback */
 
     PICTDESC pd;
     memset(&pd, 0, sizeof(pd));
     pd.cbSizeofstruct = sizeof(pd);
-    pd.picType = PICTYPE_BITMAP;
-    pd.bmp.hbitmap = hbm;
-    pd.bmp.hpal = NULL;
+    if (hIcon) {
+        pd.picType = PICTYPE_ICON;
+        pd.icon.hicon = hIcon;
+    } else {
+        pd.picType = PICTYPE_BITMAP;
+        pd.bmp.hbitmap = hbm;
+        pd.bmp.hpal = NULL;
+    }
 
     static int oleInitedBag = 0;
     if (!oleInitedBag) {
@@ -439,7 +522,11 @@ static void* vb6_bag_make_picture(const uint8_t* p, uint32_t n) {
         {0x7BF80981, 0xBF32, 0x101A, {0x8B, 0xBB, 0x00, 0xAA, 0x00, 0x30, 0x0C, 0xAB}};
     IPictureDisp* pNew = NULL;
     HRESULT hr = OleCreatePictureIndirect(&pd, &local_IID_IPictureDisp, TRUE, (void**)&pNew);
-    if (FAILED(hr) || !pNew) { DeleteObject(hbm); return NULL; }
+    if (FAILED(hr) || !pNew) {
+        if (hIcon) DestroyIcon(hIcon);
+        if (hbm) DeleteObject(hbm);
+        return NULL;
+    }
     vb6_PictureRegister((void*)pNew);
     return (void*)pNew;      /* 自持一枚引用, 调用方负责 */
 }
