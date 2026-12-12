@@ -412,3 +412,21 @@ Test-Vbp b781_iif_udt_string_field (端到端, 既锁编过又锁运行值)。
 3. 静态检优先（最廉价的回归锁，不依赖计时抖动）：钉死"EnumInit 里做快照、EnumNext 不再 collectChildren"。
 
 **注意**：这是运行期性能线，独立于 354–366 编译期类型线；`For Each Controls` 被多工程使用（CheckBoxW/StatusBar/ucTabStrip 等），改动要全 CI 兜。
+
+### 【第368刀开局 · 未定因】367 后 ListView1 仍全空 —— 渲染在 WM_NOTIFY/绘制层，非 populate 层
+
+367 (O(N²) 快照) 实测**确实修好了填充速度**：用修复版 exe 跑到完成，INSITEM=1010、SETITEM=1000、INSGRP=4 全部发出（不再卡 45s）。且 Vista 结构体**布局正确**（throwaway 探针按原始字节偏移读，用完回退）：
+- LVM_INSERTGROUP(4241) lParam：`cbSize=56`（= x64 LVGROUPW sizeof，对齐无误）、`mask=0x19`、`pszHeader` 非空指针 → 分组头**内容正确**。
+- LVM_SETITEMW(4172) lParam（FListItemGroup 的 LVITEM_V60）：`mask=0x100`(=LVIF_GROUPID)、`iGroupId` 字段在偏移 52 读到值 → item→group 关联**结构正确**。
+- LVM_INSERTITEMW(4173)：`mask=0x17`(TEXT|IMAGE|PARAM|INDENT) ✓。
+
+即：**数据/分组/图标的消息全都发了、结构全对**，但用户看到的仍是"只有列头、一条数据没有、连 Group A 分隔线都没有"。→ 断点在**渲染层**，不在 populate 层。最可疑两处（本探针工具还够不到）：
+
+1. **文本走回调**：`FListItemsAdd` 用 `pszText=LPSTR_TEXTCALLBACK`，文字/图标索引由 ListView 发 **WM_NOTIFY(LVN_GETDISPINFOW)** 向父窗索取。VB 侧确有处理（`ListView.ctl:8777 Case LVN_GETDISPINFO`，在 `8354 Case WM_NOTIFY` 内）。需验 C3 运行期：listview 的 WM_NOTIFY 是否经 `ComCtlsSubclassProc`→`This.Message(ISubclass)` 落到这段。若这条**通知派发**断（或 LVN_GETDISPINFOW 的 NMLVDISPINFO 结构在 x64 偏移错），则所有行文本为空 + GroupView 下未取到 item 文本/分组 → 整块空白。**下一步探针**：在 `ComCtlsSubclassProc` 入口（生成的 `vb6_ComCtlsBase_ComCtlsSubclassProc`，或 RTL 侧 subclass thunk）throwaway 打 `wMsg==WM_NOTIFY(0x4E)` + NMHDR.code，确认 LVN_GETDISPINFOW 有没有到达、次数≈行数否。
+
+2. **GroupView 绘制**：即使 notify 通，GroupView=True 时若 `LVM_SETGROUPVIEW`/`LVS_EX_...` 未真正生效或 theme 不支持，items 可能整体不绘。需确认 4231 那次是不是真 setgroupview。
+
+### 纪律
+- **别从"消息发了+结构对了"直接猜修法**——这正是 367 首轮踩的（短超时 kill 误判）。渲染层必须先拿到 WM_NOTIFY 到达证据再定 368。
+- 367 已单独成立（真 O(N²) 慢 + 静态门锁 + GA 绿 + 账本），不回退；368 是**独立的运行期通知/绘制**问题。
+- 建议**新会话**做 368：subclass 通知派发探针（throwaway，等 notify 到达计数与行数对齐后再定性），最可能的修复族是 `NMLVDISPINFO` / `NMHDR` 的 x64 结构布局，或 subclass→ISubclass.Message 的 WM_NOTIFY 转发缺失。
