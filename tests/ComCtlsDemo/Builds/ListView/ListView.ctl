@@ -7522,8 +7522,8 @@ End Function
 
 Private Function NextGroupID() As Long
 Static ID As Long
-ID = ID + 1
 NextGroupID = ID
+ID = ID + 1
 End Function
 
 Private Function IsGroupAvailable(ByVal ID As Long) As Boolean
