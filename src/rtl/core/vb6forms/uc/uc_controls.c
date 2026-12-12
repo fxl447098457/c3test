@@ -290,9 +290,23 @@ int32_t vb6_UC_ControlsRemove(void* coll, void* obj, const wchar_t* name) {
 }
 
 // 句柄首元素存指针, 必须用 intptr_t —— x64 下按 int32_t 存会截断高 32 位 (同 Collection 枚举器)
+//
+// 账 #305 第367刀: 枚举器在 EnumInit 时**快照一次**子控件列表 (VB6 的 IEnumVARIANT 也是建
+// 枚举即定型的语义), 把 O(N²) 的 For Each 拉回 O(N)。旧实现在每次 EnumNext 里重跑
+// vb6_uc_collectChildren (遍历全局 vb6_ucHo 宿主表 + GetWindow 枚举 + OcxHost), 于是单次
+// `For Each In UserControl.ParentControls` 退化成 O(N²) —— ComCtlsDemo 里 ListView1 的 1000 项
+// 逐条填充反复进这条 For Each 族, 实测 getter 被调 30 万+ 次、整轮 ~40 秒 (VB6 近即时)。
+// 布局: e[0]=coll, e[1]=游标 index, e[2]=count, e[3..]=快照的 kids[]。单块 malloc，
+// 由 vb6_ForEach_Release 既有的 free(enumPtr) 一次性回收 (不新增第二块, 免改释放路径)。
 void* vb6_UC_ControlsEnumInit(void* coll) {
-    intptr_t* e = (intptr_t*)malloc(sizeof(intptr_t) * 2);
-    if (e) { e[0] = (intptr_t)coll; e[1] = 0; }
+    void* kids[VB6_UC_MAX_OBJ];
+    int32_t n = vb6_uc_collectChildren(vb6_uc_controlsForm(coll), kids, VB6_UC_MAX_OBJ);
+    intptr_t* e = (intptr_t*)malloc(sizeof(intptr_t) * (3 + (n > 0 ? n : 1)));
+    if (!e) return NULL;
+    e[0] = (intptr_t)coll;
+    e[1] = 0;          /* 游标 */
+    e[2] = (intptr_t)n;/* 快照长度 */
+    for (int32_t i = 0; i < n; i++) e[3 + i] = (intptr_t)kids[i];
     return e;
 }
 
@@ -300,11 +314,8 @@ int32_t vb6_UC_ControlsEnumNext(void* enumPtr, void* outV) {
     vb6_VARIANT* out = (vb6_VARIANT*)outV;
     intptr_t* e = (intptr_t*)enumPtr;
     if (!e) return 0;
-    void* coll = (void*)e[0];
-    void* kids[VB6_UC_MAX_OBJ];
-    int32_t n = vb6_uc_collectChildren(vb6_uc_controlsForm(coll), kids, VB6_UC_MAX_OBJ);
-    if (e[1] >= n) return 0;
-    void* hwnd = kids[e[1]++];
+    if (e[1] >= e[2]) return 0;
+    void* hwnd = (void*)e[3 + e[1]++];   /* 从快照读, O(1) —— 绝不再调 collectChildren */
     memset(out, 0, sizeof(*out));
     out->vt = vb6_vtDispatch;
     // Fix <vbeclipse>: 交**真 IDispatch 包装器**而非裸 HWND。`For Each ctrl In Controls`
