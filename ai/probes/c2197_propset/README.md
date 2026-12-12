@@ -349,3 +349,44 @@ Test-Vbp b781_iif_udt_string_field (端到端, 既锁编过又锁运行值)。
 - **提级候选**: ComCtlsDemo 现已能整链编过 + 出 exe —— 原探针"不能提升到 Test-VbpBuild"的编译阻塞理由已消除。
   若要让 ComCtlsDemo 常驻回归门, 可评估加一条 Test-VbpBuild (注意它依赖本机注册表/控件, 可能属 env 档, 需判 hermetic)。
 - 序列: post-b778 19/5TU -> 354:12 -> 355:8 -> 356:7 -> 357:5 -> 358:4 -> **359:0 (整链通过)**。
+
+## 第367刀开局：ComCtlsDemo ListView1 图标+数据不显示（运行期，非编/emit 阻塞）
+
+背景：354–366 后 ComCtlsDemo 能编、能出窗、能跑；用户手测：**ListView3 数据+图标可见、Toolbar 图标可见**，但 **ListView1 只有列头、表格数据与图标都不显示**。本探针记录已坐实的运行期现场与开刀方向。注意：本文件之前各节是"编译期类型/coercion"专刀；本节是**运行期宿主/通知**线，机制独立。
+
+### 已坐实事实（throwaway SendMessageW 探针，C3_DBG_LVADD，用完即回退）
+用含探针的 exe 真跑 ComCtlsDemo，按 (msg, inner-hwnd) 计数 LVM_*（LVM_FIRST=0x1000=4096）：
+
+| 控件 | inner hwnd | 4173 INSERTITEM | 4172 SETITEM | 4241 INSERTGROUP | 4243 SETGROUPINFO | 4099 SETIMAGELIST |
+|---|---|---|---|---|---|---|
+| ListView1 | 00340486 | **1000** | 1000 | 4 | 2 | **0** |
+| ListView3 | 0023058C | 10 | 0 | 0 | 0 | 1 |
+
+结论：
+1. **items 确实插进了 ListView1**（1000× LVM_INSERTITEMW）；item→group 关联（`Set .Group=` → FListItemGroup → LVM_SETITEM 4172，LVIF_GROUPID）也发了 1000×；4 个 group 也插了。**从 SendMessage 看数据路径是通的。**
+2. **ListView1 的 inner listview 从未收到 LVM_SETIMAGELIST(4099)** → 图标列表没挂到控件 → 图标缺失实锤。
+
+### 两条独立子问题（各自需夹具 + GA，勿并刀）
+**(A) 图标：SmallIcons 没挂上（4099 缺席）**
+- 路径链：design-time `MainForm.frm:227 SmallIcons="ImageList1"` → `UserControl_ReadProperties:1516 PropSmallIconsName=.ReadProperty("SmallIcons","(None)")` → 若名字非 "(None)" 则 `1571 TimerImageList.Enabled=True` → `TimerImageList_Timer:1827 Me.SmallIcons=PropSmallIconsName` → setter（`ListView.ctl:2602`）→ `vbString` 支 `2637 For Each ControlEnum In UserControl.ParentControls` → 命中 ImageList → `2642 Handle=ControlEnum.hImageList` → `2645 SendMessage(...,LVM_SETIMAGELIST,...)`。
+- 4099=0 说明**这条链在 ListView1 上断在 SendMessage 之前**。三个断点候选（按概率）：
+  1. **per-instance UC Timer 没触发**（C3 对 UserControl 内 `Timer` 控件数组的每实例启用/触发是否实现）——注意 ListView3 有 4099、ListView1 没有，但两者都应走同一 timer 路径，差异要点值得先看：**ListView3 的 4099 可能来自代码别处**（它 icon 用户说"可见"），需确认 timer 路对 ListView1 是否根本没 fire。
+  2. `UserControl.ParentControls`（`uc_controls.c:71 vb6_UC_ParentControls`，账 #257）对 ListView1 的 UC 实例枚举是否含 ImageList1。
+  3. `ControlEnum.hImageList` 的 **LongPtr 装箱**（365/366 同族）对 ImageList1 实例是否返回非零 handle（若返回 0 → Success=False → 走 2669 发 4099 清 0，但探针里 4099=0 说明连 2669 都没到 → 更支持 timer 没 fire 或 ParentControls 为空）。
+- **下一步探针**：在 `TimerImageList_Timer` 与 SmallIcons setter 的 `For Each` 入口、`Handle=...hImageList` 处加 fprintf（throwaway），确认 (a) timer 是否 fire、(b) ParentControls 是否枚举到 ImageList、(c) hImageList 是否非零。
+
+**(B) 数据文本：行存在但可能空文**
+- items 用 `pszText=LPSTR_TEXTCALLBACK(-1)`（`FListItemsAdd:4076`）→ 文本靠 **LVN_GETDISPINFO(WM_NOTIFY)** 回调父窗（子类化 `UserControl.hWnd`）→ `ComCtlsSubclassProc:875 This.Message(...)` → ListView 的 `ISubclass_Message` 处理 LVN_GETDISPINFOW。
+- ListView3 同样用 callback 且能显示 → **该通知路径至少对 ListView3 通**。ListView1 多 GroupView=True + Sorted=True，两种可能：
+  1. GroupView 下 item 分组已发（4172/4241），文本仍应经 callback；若 callback 对 ListView1 的 LVI 取不到 shadow（`FListItemText(Index)` 依赖 LvwListItems 影子表按下标/Ptr 找），Sorted 后下标错位可能取空。
+  2. 单纯图标缺失导致"看起来没数据"（report 视图无图标 + 若文本回调也空 = 整行空白）。
+- **判据**：先做 (A) 的 timer/ParentControls 探针；若 items 其实有文本、只是没图标，那 (B) 不成立，"数据没加载"是图标缺失的观感。需要区分。
+
+### 建议开刀顺序
+1. 先 (A) 图标线（4099 缺席最确定）：timer → ParentControls → hImageList 三站 throwaway 定位断点 → 造**最小 vbp**（一个 form 放 ImageList + ListView，design-time SmallIcons="ImageList1"，运行后查 inner listview 是否收到 LVM_SETIMAGELIST，可用 `LVM_GETIMAGELIST` 回读断言）→ 按定位补 cgen/RTL → 夹具锁 → bless → GA → 账本 第367刀。
+2. 再 (B) 若 (A) 修完文本仍缺，专攻 LVN_GETDISPINFO + Sorted/GroupView 下标。
+
+### 纪律提醒
+- 这是**运行期**线，不同于 354–366 的编译期类型线。别把 SendMessage/通知类改动塞进"类型 oracle"专刀。
+- 任何宽改动前先拿真触发靶（ComCtlsDemo 现场 + 最小 vbp 双验），按 AGENTS.md 五步闭环走。
+- 本探针用到的 SendMessageW fprintf 探针是 throwaway，已 `git checkout src/rtl/core/di/vb6_di_user32_stubs.c` 回退，**未提交任何 src 改动**。
