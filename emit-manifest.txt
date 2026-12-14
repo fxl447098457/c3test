@@ -1,7 +1,7 @@
-# c3-exe sha256=c925bf19ddb82d278fdadda5960cc23d03b8bf88ee4aed79f3a3614627893411 size=10277376
+# c3-exe sha256=a5cff6614c103e1967bc6c61271592804c7391d1954fcf71103937294d924534 size=10281984
 # toolset pe-lnk=14.52 vs=18.12.12412.261 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm97w80
-# arch=x64 inputs=1415
-# tier: hermetic=1303 env=112
+# arch=x64 inputs=1417
+# tier: hermetic=1305 env=112
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -590,6 +590,8 @@ sha256=124d4e2399007936c3867daccf40f359c9a16f4aac54e241ca305e34096134dd ascii256
 sha256=c6b6966a3c497182b244bc076fcfabd7d03c347332af4d6b45e764d01f06e18f ascii256=084894ecb02f1ef4d7c5e2a4d124ce8710a7d36c2c7b39f4a6c1c68928b9e734 rc=0 bytes=1526 tests/b405_indexed_proplet_variant/Mod405.bas
 sha256=c47b1d7b5699a8fe325f9591df6dc2500fbc6507d57a41b84c78f701d1c90eef ascii256=0a56a2d0e64a0dba2d4d87decd470af88efa9e5fc43e8cd81cbf651c57416fd8 rc=0 bytes=17655 tests/b406_nested_imagelist_uc_slot/b406.vbp
 sha256=10bc55a3751b5e02c317da188a7e62052573fdcba2aa4c722454d1eee38ffbbc ascii256=97eb9c1a153f2b644a89a241edbb870dbea33469d661de083a4553f2c6100bec rc=0 bytes=1700 tests/b406_nested_imagelist_uc_slot/Mod406.bas
+sha256=cbfc696e1d43403d5e337d03374201f3f63acd3b81e64ec1f72c7d996bcc59b2 ascii256=a561f38eb3c75f1b6159733689d882652a5c1be41c8e8e2136e5f91efa23237d rc=0 bytes=14440 tests/b407_declare_di_stub_link/b407.vbp
+sha256=c06859984f80d4ad62ae87095568be34dd5914a971db94d1b64cc8f4701024d2 ascii256=f50d595e1a2243f82a54cb4a7e5452b015eccb58ddd2bdb0bc9fbd7594adb2aa rc=0 bytes=8427 tests/b407_declare_di_stub_link/Mod407.bas
 sha256=e49ae38e9f0a03f55623f19d6f6462bbc03c4970589d054ad666f5bcbfb10468 ascii256=8eaf21a82eb0e54a66209409fa48d86ad527d3c4cbdd2c3529341b4bae2d8b9d rc=0 bytes=4336 tests/b412_objslot/B412Main.bas
 sha256=6eb6406953ee2dbacfe68c7e783144bf1577d897b9119b5a5d6fb177ae4d7d29 ascii256=6f94e72215d85fd3da3d7ddffe47a820787f6f2f715f6559169bd53fe41dd300 rc=0 bytes=9249 tests/b412_objslot/B412ObjSlot.vbp
 sha256=e33e1b9e49743e5059c056c34d6aac49d0a29f9dc655f755cd1813e6b9380e99 ascii256=62adf1ab4c38bc31fc65e44485c452a8068544c54e9f5735d449e3eed1780c6c rc=0 bytes=13660 tests/b416/B416.vbp
@@ -1530,4 +1532,4 @@ sha256=1151bb2b274a0b4f73a0643dee5726c2168a7bbb4d49e7bb94d6f967212d2185 ascii256
 sha256=08c0c7379ff7ddbeb765a3f46541b4e5dfeaed48afaa6865a6f7dfd0e3e2373f ascii256=585c78d30cead1ead188690751ca5a0d5e8cb8d24efe17098e309180c8acd381 rc=0 bytes=55740 tests/ve_list/VeList.vbp
 sha256=4738d867e6b6de45ba2e6c80153353afb9ca83f6e68717c50aa481c2d598fc11 ascii256=8a3dda27c860326c8d0dd17889bc8a35c98b1af57c68abd69f3dced7c6b1d34b rc=0 bytes=15845 tests/ve_list/VeListMain.bas
 sha256=caffbf167ae2f3ec36706569dbde1127dcfe8708b64a5ac4a2ee943c280e04c6 ascii256=a388adcd0900370231546617a427df2db0ccb7887d6e62c004339e27b99f0cc4 rc=0 bytes=62752 tests/ve_units/Units.vbp
-# expectation-check=PASS
+# expectation-check=FAIL rc=1
