@@ -1,7 +1,7 @@
-# c3-exe sha256=540654d523c2a138ea8a30c02ab85698a299d186e072e3748e712fb7764e423a size=10244096
+# c3-exe sha256=52de4297eedfe23393885206dfe8b024f34c85cef1f4d1eb78ccc96be47de18c size=10244608
 # toolset pe-lnk=14.52 vs=18.12.12412.261 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm97w80
-# arch=x64 inputs=1399
-# tier: hermetic=1287 env=112
+# arch=x64 inputs=1400
+# tier: hermetic=1288 env=112
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -905,6 +905,7 @@ sha256=234b9505f3798e1f514147770498bd7b067e3811d85448dab375b1127576095b ascii256
 sha256=5f538372b4d24485ec865623bacb1407f42d7ef919ce73ebd5fae17d64646cf1 ascii256=522e0e85b08b1ab21e81e2d54771ed3bcd010f3fd9594b1de942067086d9ffd2 rc=0 bytes=8354 tests/b803_stdctrl_class_param/B803.vbp
 sha256=77c2f6297d8f75052ff482b968dc3bfff08a35f5ef2a50e2868c0c7cd44eb9b1 ascii256=1155e1cce951092789f776da500a7e6aca4c3a155f2a281a9cc3419949943c6e rc=0 bytes=24905 tests/b804_combo_popup_dismiss/B804.vbp
 sha256=13fd168a6dca346bbcaab5e852fde08498376370983485f49b2cc7a617d3f449 ascii256=9198439cf09e3ebe2bf0e11add7c632e9a645894e87f233b789a85654c2079af rc=0 bytes=26530 tests/b805_combo_checkbox_items/B805.vbp
+sha256=f7af6e2d0ac3d875ae849c9f88cc9500714ae426e8378056082261d30b3a880b ascii256=df24ca27dc4592eb9217cb71bba11d7382b2fd09b9934a032ab4759a96bbdc95 rc=0 bytes=18060 tests/b806_combo_dropdown_prompt/B806.vbp
 sha256=c331fb4effae67786b70ebbd88aaf3844b73ca2679d95243f8df03a6aa18a218 ascii256=d9c4ec38bda69416dd0863d826a222958e3bcae23bd72bfd1ca221c6f58834ca rc=0 bytes=8901 tests/BalloonTooltips/mdlSubclass.bas
 sha256=80009cf848d62550865ba60698a60f18052031e3de67fb51f19807eee44f6e39 ascii256=8abec0d470f267d8a8663fc6e520a48772855638fc32d93ff857bb0466246179 rc=0 bytes=90550 tests/BalloonTooltips/prjBalloonTooltips.vbp
 sha256=d81a007902c5b82552842c043a6421eb0ef77239d34cc1fcc33426b5b37a2627 ascii256=eb60ba7fc5cb0e6483c30de28508719fe549e115a245eae98672fe110529b42b rc=0 bytes=22539 tests/btnfocus/BfApp.vbp
@@ -1514,4 +1515,4 @@ sha256=1151bb2b274a0b4f73a0643dee5726c2168a7bbb4d49e7bb94d6f967212d2185 ascii256
 sha256=08c0c7379ff7ddbeb765a3f46541b4e5dfeaed48afaa6865a6f7dfd0e3e2373f ascii256=585c78d30cead1ead188690751ca5a0d5e8cb8d24efe17098e309180c8acd381 rc=0 bytes=55740 tests/ve_list/VeList.vbp
 sha256=4738d867e6b6de45ba2e6c80153353afb9ca83f6e68717c50aa481c2d598fc11 ascii256=8a3dda27c860326c8d0dd17889bc8a35c98b1af57c68abd69f3dced7c6b1d34b rc=0 bytes=15845 tests/ve_list/VeListMain.bas
 sha256=caffbf167ae2f3ec36706569dbde1127dcfe8708b64a5ac4a2ee943c280e04c6 ascii256=a388adcd0900370231546617a427df2db0ccb7887d6e62c004339e27b99f0cc4 rc=0 bytes=62752 tests/ve_units/Units.vbp
-# expectation-check=PASS
+# expectation-check=FAIL rc=1
