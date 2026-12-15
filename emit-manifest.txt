@@ -1,7 +1,7 @@
 # c3-exe sha256=ec14a37274a2c77b987f0a673377d9497eba56a3e3af044f9ec72a986d0a846d size=10308608
 # toolset pe-lnk=14.52 vs=18.12.12412.261 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm97w80
-# arch=x64 inputs=1429
-# tier: hermetic=1317 env=112
+# arch=x64 inputs=1430
+# tier: hermetic=1317 env=113
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -73,6 +73,7 @@
 # env=tests/lvframecb/LvFrame.vbp :: ocx-object
 # env=tests/m7_test/M7Main.bas :: createobject-progid
 # env=tests/m7_test/M7Test.vbp :: createobject-progid
+# env=tests/McListBoxHybrid/ListBox.vbp :: ocx-object
 # env=tests/NewTab-test/Test.vbp :: ocx-object
 # env=tests/regexp_native/ReApp.vbp :: createobject-progid
 # env=tests/regexp_native/ReMain.bas :: createobject-progid
@@ -1219,6 +1220,7 @@ sha256=4cac2e8c26fdcfa8588f793891aded77f7b54936faea82ed5fb1bbeb8a86ff7c ascii256
 sha256=ff8b96831bdeb3ae9150525de9c6a91f9a04fb20927cdaf05f3797b4d781c3f7 ascii256=4dac353afb6bc5f51f84eff5459bf29591551006597b0a79e65ac638a46d8c83 rc=0 bytes=14728 tests/M6Test.vbp
 sha256=e8ae0cd6de683af65e28fcce6e38932903eb240663048e3da8747277c7bc7c6e ascii256=d175627ef8dfc971b49a230ec2a0e977c58c003e7cb6bff86882978634230d4e rc=0 bytes=6723 tests/m7_test/M7Main.bas
 sha256=ede179142546e133eb28a0f57fc5063c8ab21bed13ba16621becfa12a094a23d ascii256=e9e91f89f9527608143c935c80ef31d5ac83e1c53b2c681d79ef704e2af603ae rc=0 bytes=18070 tests/m7_test/M7Test.vbp
+sha256=6031f4e536a0c96d25b4e446ab0d81cbc1484cc2729286c28a13e87058fff81d ascii256=22f24ee3c36b2516adf0d8755ba6516996d93358809b1a3b110fa9c1e24c7d4f rc=0 bytes=1178737 tests/McListBoxHybrid/ListBox.vbp
 sha256=5f2a90c1cf4a5c365182960f66b1d9982e8e6c8d286fd51d6acec48b7dcbf3ed ascii256=a797b09fc33694c3451022b33b061f67c65fe7e99bb24c44b7c26d009ce60506 rc=0 bytes=9133 tests/menuarr/menuarr.vbp
 sha256=fb37a06f597f3c505962611e69ecff0d5cc850039bb700326d6b585b99616a47 ascii256=8aeb72a8821158f86cec4eb1ca2441d27c59df62a555f8a95740c907c93e4254 rc=0 bytes=38607 tests/modal/ModalApp.vbp
 sha256=740d4ef83e05d9bd5497d10977797248a36bbcd23e14f7d86a72b057a20abfac ascii256=e9bc1f3dc85c3d6a6f4f4cf3c6a6890757b03c101e072431535a34e39f3b36a5 rc=0 bytes=3488 tests/msgbox_num.bas
@@ -1544,4 +1546,4 @@ sha256=1151bb2b274a0b4f73a0643dee5726c2168a7bbb4d49e7bb94d6f967212d2185 ascii256
 sha256=08c0c7379ff7ddbeb765a3f46541b4e5dfeaed48afaa6865a6f7dfd0e3e2373f ascii256=585c78d30cead1ead188690751ca5a0d5e8cb8d24efe17098e309180c8acd381 rc=0 bytes=55740 tests/ve_list/VeList.vbp
 sha256=4738d867e6b6de45ba2e6c80153353afb9ca83f6e68717c50aa481c2d598fc11 ascii256=8a3dda27c860326c8d0dd17889bc8a35c98b1af57c68abd69f3dced7c6b1d34b rc=0 bytes=15845 tests/ve_list/VeListMain.bas
 sha256=6db4176b16f0a76e9474367db681fd085e1605e14aa71dce0291e0d97b9dc486 ascii256=a388adcd0900370231546617a427df2db0ccb7887d6e62c004339e27b99f0cc4 rc=0 bytes=62874 tests/ve_units/Units.vbp
-# expectation-check=PASS
+# expectation-check=FAIL rc=1
