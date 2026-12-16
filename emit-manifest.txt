@@ -1,5 +1,5 @@
-# c3-exe sha256=6a49dedafd20f30ead0606f25ede0bf0bee1ffd34ed497c33bf78f84c98756ad size=10322944
-# toolset pe-lnk=14.52 vs=18.12.12412.261 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm97w80
+# c3-exe sha256=20be10c8930ec1eb732d2394d2963071986d2d3a5f28760af3fb07a8b0857bb8 size=10322944
+# toolset pe-lnk=14.52 vs=18.13.12503.80 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm8z2it
 # arch=x64 inputs=1430
 # tier: hermetic=1317 env=113
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
