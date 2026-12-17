@@ -1,5 +1,5 @@
-# c3-exe sha256=9ec35953866f278ab8e1bdbe73e6b4f2203e15a62d09518e5c2d0aa869f45776 size=10433536
-# toolset pe-lnk=14.52 vs=18.12.12412.261 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm97w80
+# c3-exe sha256=f6c88374c82ebf0b0b64a0c896af5ff5ae53d957750dfcd945bcdb7a528c938d size=10442752
+# toolset pe-lnk=14.52 vs=18.13.12503.80 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm8z2it
 # arch=x64 inputs=1435
 # tier: hermetic=1322 env=113
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
@@ -1539,7 +1539,7 @@ sha256=5b00a7500f7cc150d46351170f15c7d876e594ddef92f758929b380b83d2c6db ascii256
 sha256=8021d551028af7443e916ad8cc03cc4f3ad6daa3f43ccf2c15075c2699830cd7 ascii256=4b1b3b047353a023af9ace05fab2367137e123bb0bfe7f1956c2d2d74e6b1d3a rc=0 bytes=225007 tests/VBFlexGridDemo/Common/Common.bas
 sha256=88a4689868b7f06e2090512adacc0755d921645a3b4869d1228be7caba8f038d ascii256=ffc895fa6dbaa7b4069b0333607eb257ba215ec88ebd8f7150c0d52b1f9e5f55 rc=0 bytes=4595 tests/VBFlexGridDemo/Common/Startup.bas
 sha256=1d22bbd545439b58f6a7c46974b4de259a3e070abaac04eccf2f92fe133ab8ec ascii256=260ce202683c0405ac337cc1c4e4782783f9c7f69ed2dd221e57c69eff8becbd rc=0 bytes=110191 tests/VBFlexGridDemo/Common/VisualStyles.bas
-sha256=223cdd61bae084499822abd4f581b0d31073116cad4a44406b5dbdd8f29b2680 ascii256=96d4fc3ca6b01694ab429822605741ad1f89ab5868236f1eae2492acca5472cc rc=0 bytes=7016346 tests/VBFlexGridDemo/VBFlexGridDemo.vbp
+sha256=41d3d57bc64be312fac916c55b885afe76b487689060d93a7bf81dba01208ef6 ascii256=aeba8436795ee5ef57b397656fe09980b94ad7336071f49a3d3a8860c696ca47 rc=0 bytes=7034308 tests/VBFlexGridDemo/VBFlexGridDemo.vbp
 sha256=3a1dfdd48f95c69c0b30ef631bc71d7ccb330e5849a8070550ccdb64549b058f ascii256=bd202a0347c32459f70dcd7a46406f06f08af76eaa0c1e606cd72a2e01bed37c rc=0 bytes=48394 tests/vbman_host/run_host.bas
 sha256=b5389c4a14e412fa2c02de3c6b78218bdddf83025242a5c0eb64bfeda464a442 ascii256=bd202a0347c32459f70dcd7a46406f06f08af76eaa0c1e606cd72a2e01bed37c rc=0 bytes=48557 tests/vbman_host/vbman_host.vbp
 sha256=5f6d4159602806680561963237b24008263b38246332b50b3e814a333009d1a5 ascii256=5cd8103e73a1c07e2fece83539770603407213236bbf9822bd9b08ea74e7d778 rc=0 bytes=1763 tests/vbp_project/MainMod.bas
