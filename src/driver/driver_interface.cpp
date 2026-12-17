@@ -10,6 +10,8 @@
 #include "driver/driver.hpp"
 
 #include "ast/ast.hpp"
+#include "ast/ast_clone.hpp"            // 账 #305 第447刀: 合成 Implements-from-tlb 接口宿主 (克隆实现方法)
+#include "com/typelib_parser.hpp"       // 账 #305 第447刀: ComInterfaceInfo/ComMemberInfo/cachedResults
 #include "driver/coclass_activate.hpp"   // stage 2.7 Pass G: 组内名字激活 (ai/022 D54, B11/C05)
 #include "semantics/interface_sig.hpp"
 #include "semantics/interfaces_registry.hpp"
@@ -773,6 +775,150 @@ bool Driver::runCoClassContractCheck() {
         }
     }
     return !diag_->hasErrors();
+}
+
+// ============================================================
+// 账 #305 第447刀 (严格 Implements-from-tlb, 乙案)
+// ============================================================
+// 为"被某模块 Implements、但工程内没有同名 .cls 宿主"的 typelib 接口, 合成一枚接口宿主 Module,
+// 使其经 runInterfacePrepass Pass A2 登记进 ifaceReg_ → VB3044 消失 + 新式 vtable 接管 + 真 IID。
+//
+// 零回退关键: 槽成员**克隆自实现类自己的 `IExt_成员` 方法** (去前缀改名 + 清空 body, 参数/返回类型
+// 原样), 故 IfaceView.slot.sig 与实现方法签名逐字段相同 ⇒ checkNewStyleInterface 的 ifaceSigEqual
+// 天然通过、emitIfaceImplTables 的 vtable 类型 ≡ 适配器类型 ≡ 实现类型 (不引 C2440)。tlb 只贡献:
+//   (1) 接口成员集合与 vtable 顺序 (COM ABI: 槽 i 必须 = 第 i 个接口方法); (2) 真 IID (typelibIfaceIids_)。
+void Driver::synthesizeTypelibImplInterfaces() {
+    if (!typelibParser_) return;
+
+    // 1) 被 Implements 的接口 (末段小写 → 书写形) + 实现类模块表
+    std::map<std::string, std::string> wanted;                 // lowBare -> written bare
+    std::map<std::string, std::vector<Module*>> implsByIface;  // lowBare -> 实现类模块
+    for (auto& mod : modules_) {
+        for (auto& impl : mod->implements) {
+            if (!impl) continue;
+            const std::string& full = impl->interfaceName;
+            size_t dot = full.rfind('.');
+            std::string bare = (dot == std::string::npos) ? full : full.substr(dot + 1);
+            std::string lo = ifaceLower(bare);
+            if (lo.empty()) continue;
+            if (!wanted.count(lo)) wanted[lo] = bare;
+            if (mod->isClassModule) {
+                auto& v = implsByIface[lo];
+                if (std::find(v.begin(), v.end(), mod.get()) == v.end()) v.push_back(mod.get());
+            }
+        }
+    }
+    if (wanted.empty()) return;
+
+    // 2) 工程已有模块名 (别覆盖真 .cls 接口 / 避免重名)
+    std::set<std::string> modNames;
+    for (auto& mod : modules_) modNames.insert(ifaceLower(mod->moduleName));
+
+    // 取一个过程/属性 Decl 的书写名
+    auto declWrittenName = [](const Decl& d) -> std::string {
+        switch (d.kind) {
+            case ASTNodeKind::SubDecl:      return static_cast<const SubDecl&>(d).name;
+            case ASTNodeKind::FunctionDecl: return static_cast<const FunctionDecl&>(d).name;
+            case ASTNodeKind::PropertyDecl: return static_cast<const PropertyDecl&>(d).name;
+            default:                        return std::string();
+        }
+    };
+    // 实现方法名 `<IExt>_<成员>` 摘掉前缀 → 接口成员裸名
+    auto stripIfacePrefix = [](const std::string& written, const std::string& ifaceName) -> std::string {
+        const std::string pre = ifaceLower(ifaceName) + "_";
+        const std::string low = ifaceLower(written);
+        if (low.size() > pre.size() && low.compare(0, pre.size(), pre) == 0)
+            return written.substr(pre.size());
+        return std::string();
+    };
+    // 某 tlb 成员 (kind+realName) 在实现类模块里对应的 `IExt_成员` Decl
+    auto findImplDecl = [&](const std::vector<Module*>& impls,
+                            const std::string& ifaceName,
+                            const ComMemberInfo& mb) -> const Decl* {
+        const std::string want = ifaceLower(ifaceName + "_" + mb.realName);
+        for (Module* im : impls) {
+            for (const auto& d : im->declarations) {
+                if (!d) continue;
+                if (ifaceLower(declWrittenName(*d)) != want) continue;
+                switch (mb.kind) {
+                    case ComMemberKind::Method:
+                        if (d->kind == ASTNodeKind::SubDecl || d->kind == ASTNodeKind::FunctionDecl)
+                            return d.get();
+                        break;
+                    case ComMemberKind::PropertyGet:
+                        if (d->kind == ASTNodeKind::PropertyDecl &&
+                            static_cast<const PropertyDecl&>(*d).propKind == ProcKind::PropertyGet)
+                            return d.get();
+                        break;
+                    case ComMemberKind::PropertyPut:
+                        if (d->kind == ASTNodeKind::PropertyDecl &&
+                            static_cast<const PropertyDecl&>(*d).propKind == ProcKind::PropertyLet)
+                            return d.get();
+                        break;
+                    case ComMemberKind::PropertyPutRef:
+                        if (d->kind == ASTNodeKind::PropertyDecl &&
+                            static_cast<const PropertyDecl&>(*d).propKind == ProcKind::PropertySet)
+                            return d.get();
+                        break;
+                }
+            }
+        }
+        return nullptr;
+    };
+    // 克隆实现方法为接口宿主裸成员 (去前缀名 + 空体 + Public)
+    auto cloneAsIfaceMember = [](const Decl& d, const std::string& bareName) -> DeclPtr {
+        ASTCloner cl;
+        if (d.kind == ASTNodeKind::SubDecl) {
+            auto c = cl.cloneSubDecl(static_cast<const SubDecl&>(d), bareName);
+            if (c) { c->body.clear(); c->implementsClauses.clear(); c->access = AccessLevel::Public; return c; }
+        } else if (d.kind == ASTNodeKind::FunctionDecl) {
+            auto c = cl.cloneFunctionDecl(static_cast<const FunctionDecl&>(d), bareName);
+            if (c) { c->body.clear(); c->implementsClauses.clear(); c->access = AccessLevel::Public; return c; }
+        } else if (d.kind == ASTNodeKind::PropertyDecl) {
+            auto c = cl.clonePropertyDecl(static_cast<const PropertyDecl&>(d), bareName);
+            if (c) { c->body.clear(); c->implementsClauses.clear(); c->access = AccessLevel::Public; return c; }
+        }
+        return nullptr;
+    };
+
+    // 3) 遍历已加载 typelib 的接口
+    for (auto& tl : typelibParser_->cachedResults()) {
+        for (auto& ifc : tl->interfaces) {
+            if (!ifc) continue;
+            const std::string lo = ifaceLower(ifc->name);
+            if (!wanted.count(lo)) continue;     // 没人 Implements
+            if (modNames.count(lo)) continue;    // 工程内已有同名 .cls → 不合成
+            if (synthIfaceDone_.count(lo)) continue;
+            auto it = implsByIface.find(lo);
+            if (it == implsByIface.end() || it->second.empty()) continue;
+
+            auto mod = std::make_unique<Module>(SourceLocation{}, "<typelib-iface:" + ifc->name + ">");
+            mod->moduleName = ifc->name;
+            mod->isClassModule = true;
+            std::set<std::string> addedKey;       // 同槽键只留一份
+            int slotCount = 0;
+            for (const ComMemberInfo& mb : ifc->members) {   // 按 tlb 成员序 = vtable 序
+                const Decl* impl = findImplDecl(it->second, ifc->name, mb);
+                if (!impl) continue;
+                const std::string bare = stripIfacePrefix(declWrittenName(*impl), ifc->name);
+                if (bare.empty()) continue;
+                // 槽键去重 (ifaceSlotKeyNamed 口径: 属性分 get/put/putref)
+                ProcKind pk = ProcKind::Sub;
+                if (impl->kind == ASTNodeKind::PropertyDecl)
+                    pk = static_cast<const PropertyDecl&>(*impl).propKind;
+                const std::string key = ifaceSlotKeyNamed(ifaceLower(bare), impl->kind, pk);
+                if (!addedKey.insert(key).second) continue;
+                DeclPtr cd = cloneAsIfaceMember(*impl, bare);
+                if (cd) { mod->declarations.push_back(std::move(cd)); ++slotCount; }
+            }
+            if (slotCount == 0) continue;          // 一枚槽都收不到 → 不合成 (保持 legacy/警告现状)
+
+            typelibIfaceIids_[lo] = ifc->iidStr;   // 真 IID, runInterfacePrepass 后覆盖 ifaceIds_
+            synthIfaceDone_.insert(lo);
+            modNames.insert(lo);
+            modules_.push_back(std::move(mod));
+        }
+    }
 }
 
 } // namespace vb6c3

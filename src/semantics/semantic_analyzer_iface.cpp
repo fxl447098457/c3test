@@ -134,16 +134,23 @@ void SemanticAnalyzer::checkNewStyleInterface(const Module& module, const IfaceV
         }
     }
 
-    // --- 隐式匹配: 同名即入席 (大小写不敏感, 含属性三槽) ---
+    // --- 隐式匹配: 同名裸坐席 (大小写不敏感, 按槽名匹配; VB6 clsHost 只认 `<接口名>_成员`) ---
     for (const auto& d : module.declarations) {
         if (!d || explicitDecls.count(d.get())) continue;
         IfaceProcSig sig;
         if (!ifaceSigFromDecl(*d, sig)) continue;
-        bindSlot(sig.slotKey, sig, d->loc);
         if (vb6Names) {
-            // `IScheme_ActiveCaptionForeColor` -> 槽 `get_activecaptionforecolor`
-            const std::string vb6Key = ifaceImplSlotKeyVb6(*d, sig.memberName, view.name, true);
-            if (vb6Key != sig.slotKey) bindSlot(vb6Key, sig, d->loc);
+            // VB6 风格接口 (含合成自 typelib 的宿主): 只有写成 `<接口名>_成员` 的过程
+            // 才是本接口的实现。裸名同姓成员 (如类自己的公开属性 AdditionalBrowserArguments)
+            // **不许**被错绑进接口槽 (否则与真 sink 方法争同一席 → 假 VB3017 双重绑定/签名不符)。
+            // 账 #305 第447刀: 从前这里还先 bindSlot(sig.slotKey) 一把, 对带前缀方法是空操作
+            // (key=get_ischeme_x 撞不上槽 get_x), 却正好把裸名公开成员误纳 → 现按 VB6 口径收紧。
+            const std::string bare = ifaceVb6StrippedMember(sig.memberName, view.name);
+            if (bare.empty()) continue;
+            const std::string vb6Key = ifaceSlotPrefix(*d) + ifaceLower(bare);
+            bindSlot(vb6Key, sig, d->loc);
+        } else {
+            bindSlot(sig.slotKey, sig, d->loc);
         }
     }
 

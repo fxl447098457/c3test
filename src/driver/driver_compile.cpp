@@ -689,6 +689,10 @@ CompileResult Driver::compile(const CompileOptions& options) {
         }
     }
 
+    // 账 #305 第447刀 (严格 Implements-from-tlb, 乙案): 为被 Implements 的外部 typelib 接口
+    // 合成接口宿主 Module (成员克隆自实现类 IExt_方法), 使 Pass A2 登记进 ifaceReg_ → 消 VB3044。
+    synthesizeTypelibImplInterfaces();
+
     // C30-11 第十一刀（只读诊断）: --dump-com-sigs —— 把已加载类型库的类型逐条打到 stdout 后退出。
     // 存在的理由只有一个: 内建兜底表要用**本机真库**生成, 不能手抄。
     if (effectiveOpts.dumpComSigs) {
@@ -713,6 +717,12 @@ CompileResult Driver::compile(const CompileOptions& options) {
         result.errorCount = diag_->errorCount();
         result.warningCount = diag_->warningCount();
         return result;
+    }
+
+    // 账 #305 第447刀: 用 typelib 真 IID 覆盖合成接口在 buildIfaceIdMap 里派生的 IID,
+    // 让 emitIfaceContractTypedefs / QI 认 WebView2 真实 IID (仅覆盖本刀合成登记的那批)。
+    for (const auto& kv : typelibIfaceIids_) {
+        if (!kv.second.empty()) ifaceIds_[kv.first] = kv.second;
     }
 
     // === 阶段2.8: 类继承链登记表 (tB 扩展, B07a) — 基名解析/环/深度/v1 边界.

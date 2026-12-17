@@ -258,13 +258,17 @@ Decl* CCodeGen::ivFindImplMember(Module& module, const IfaceView& v, const Iface
         if (clauses && !clauses->empty()) continue;  // 写了子句 = 只按子句入座
         IfaceProcSig sig;
         if (!ifaceSigFromDecl(*d, sig)) continue;
-        if (sig.slotKey == slot.key) return d.get();
-        // VB6 风格接口 (.cls 宿主): 实现成员按 VB6 强制约定命名为 `<接口名>_<成员名>`,
-        // 槽键得摘掉前缀再比。与语义层 checkNewStyleInterface 的隐式匹配同一口径
-        // (两边必须挑中**同一个**成员, 否则语义说实现了、发码却把槽留成 NULL)。
         if (v.clsHost) {
-            const std::string vb6Key = ifaceImplSlotKeyVb6(*d, sig.memberName, v.name, true);
+            // VB6 风格接口 (含合成自 typelib 的宿主): 只认写成 `<接口名>_成员` 的实现。
+            // 裸名同姓成员 (类自己的公开属性) 的 sig.slotKey 会撞上槽键, 必须排除,
+            // 否则发码把公开成员误当实现 → 与语义层绑定不同成员 (槽留 NULL / C2440)。
+            // 账 #305 第447刀: 与 checkNewStyleInterface 隐式匹配同一收紧口径。
+            const std::string bare = ifaceVb6StrippedMember(sig.memberName, v.name);
+            if (bare.empty()) continue;
+            const std::string vb6Key = ifaceSlotPrefix(*d) + ifaceLower(bare);
             if (vb6Key == slot.key) return d.get();
+        } else {
+            if (sig.slotKey == slot.key) return d.get();
         }
     }
     return nullptr;

@@ -238,6 +238,11 @@ private:
     // 三处消费者（新式接口 vtable 的 QI、dll_entry 的 IID 表、类型库）从此只读这一张表 ——
     // "一个接口在一次编译里只许一枚 GUID" 的落地形式。
     std::unordered_map<std::string, std::string> ifaceIds_;
+    // 账 #305 第447刀 (严格 Implements-from-tlb / 乙案): typelib 接口的真 IID (接口名小写 → {GUID}).
+    // synthesizeTypelibImplInterfaces 填充; runInterfacePrepass 之后用它覆盖 ifaceIds_, 让新式接口
+    // vtable 的 QI 认 WebView2 真实 IID (而非按名派生)。
+    std::unordered_map<std::string, std::string> typelibIfaceIids_;
+    std::set<std::string> synthIfaceDone_;   // 已合成的接口小写名 (防重复)
     // vbp 的 Name= 字段（ProgID 默认值与确定性 mint 的 <Proj>，与 projectBaseName_ 分叉，见 D46）
     std::string vbpProjectName_;
 
@@ -403,6 +408,11 @@ private:
     // Interface (tB, B02): stage 2.7 建接口契约登记表 (名字/Extends 链/展平槽表)
     // options 只被 Pass F 用一项: EXE 工程不能注册为 COM 服务器 (ai/022 D48, B11/C03a).
     bool runInterfacePrepass(const CompileOptions& options);
+    // 账 #305 第447刀 (严格 Implements-from-tlb / 乙案): 在 runTypeLibImport 之后、
+    // runInterfacePrepass 之前, 为"被 Implements 但工程内无同名 .cls 宿主"的 typelib 接口
+    // 合成接口宿主 Module (成员克隆自各实现类 `IExt_成员`, 空体/去前缀/类型原样, 槽序按 tlb 成员),
+    // 让 Pass A2 把它登记进 ifaceReg_ → 消除 VB3044, 并记录真 IID。零回退: 槽签名 ≡ 实现签名。
+    void synthesizeTypelibImplInterfaces();
     // 类继承 (tB, B07a): stage 2.8 建类继承链登记表 (基名解析/环/深度/v1 边界)
     bool runClassChainPrepass();
     // 虚方法 (tB, B08b): 2.8 内两步 —— 位置合法性 (只读 modules_) / 覆盖契约与 dynamicKeys (要链)
