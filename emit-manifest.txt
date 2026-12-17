@@ -1,7 +1,7 @@
 # c3-exe sha256=79a4ebd50b7dc4abcdaa0842b64e78dadb05adb8ceefc1ff34adffea66f05565 size=10359296
 # toolset pe-lnk=14.52 vs=18.12.12412.261 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm97w80
-# arch=x64 inputs=1433
-# tier: hermetic=1320 env=113
+# arch=x64 inputs=1435
+# tier: hermetic=1322 env=113
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -941,6 +941,8 @@ sha256=c720b59ac922189716ac9a2e5dc15116edac06f429159e94525770a083156117 ascii256
 sha256=c331fb4effae67786b70ebbd88aaf3844b73ca2679d95243f8df03a6aa18a218 ascii256=d9c4ec38bda69416dd0863d826a222958e3bcae23bd72bfd1ca221c6f58834ca rc=0 bytes=8901 tests/BalloonTooltips/mdlSubclass.bas
 sha256=8ed144f2dc48afdce4987353cd06cb4c9ace54696bad0469e30b6cf7cdfd4b20 ascii256=d39e72f36cb7e2b5c0010d8acde1795c7220bc9365383384211269e6441508b1 rc=0 bytes=92950 tests/BalloonTooltips/prjBalloonTooltips.vbp
 sha256=d81a007902c5b82552842c043a6421eb0ef77239d34cc1fcc33426b5b37a2627 ascii256=eb60ba7fc5cb0e6483c30de28508719fe549e115a245eae98672fe110529b42b rc=0 bytes=22539 tests/btnfocus/BfApp.vbp
+sha256=c18530de3c03d8c20ad19fafb4ec4fec7cfd0788f0fbea6273baf6cab642cb0d ascii256=cab1372d62fe14e051747a849896d8d1582d51f74f2b362e8753454bde6a0139 rc=0 bytes=7034 tests/byref_currency/byrefcurrency.vbp
+sha256=202248a1b784c035457292b65a710b525d4a5785dd242d1a77f1fcc1882cd8be ascii256=cab1372d62fe14e051747a849896d8d1582d51f74f2b362e8753454bde6a0139 rc=0 bytes=6865 tests/byref_currency/Module1.bas
 sha256=972c0fb91661e3c036b259f12647c8c2b538394f0b6670ec9761674aa1804341 ascii256=958379d7d1efa0907c7a1344c813b60bc67c1cf9037d53844377f4238fa466e7 rc=0 bytes=12918 tests/c29data/DataApp.vbp
 sha256=bdbbd8b88111302ea8242e537e0566bc853f5b6469be5c5b28cd7382c90099f6 ascii256=329d8540ed2ba4be81d1b3bf499b76d3834a06075cf15e5f86a77e12c6fe2960 rc=0 bytes=12939 tests/c29imagelistobj/C29ImgObj.vbp
 sha256=e8bac02a66532445680d76f64955ebd8c68f14f0bd2c897e1d0e3d5137f0e333 ascii256=962df19ab2e3805ae0fc66fbc1b020f39a0b4b96cb61fc8f94f5a157fa2837e3 rc=0 bytes=19957 tests/c29listview/C29ListView.vbp
