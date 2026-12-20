@@ -1,7 +1,7 @@
 # c3-exe sha256=9b4340ea7c200ef8b02ea53e9807a85872898fd635b4389804cb4214a1d00169 size=10629632
 # toolset pe-lnk=14.52 vs=18.13.12503.80 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm8z2it
-# arch=x64 inputs=1458
-# tier: hermetic=1345 env=113
+# arch=x64 inputs=1460
+# tier: hermetic=1347 env=113
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -1423,6 +1423,8 @@ sha256=bb87edc78ae1c427d129493c47f9dfd9c5ca392ca8165f90227e5ef8b3bb65f6 ascii256
 sha256=0144285372d7bd615aa733f0d983be70787bb583ff2b8121a94af5ff7730bbf1 ascii256=dc72f846f04f93c8b7acbcb1ab4e89e5522591914ff9834080eae0ec917c2bb3 rc=0 bytes=3030 tests/test_concat_leak.bas
 sha256=ce44e91e5d9789376df901624560bc9a4549d4d261fdbe4a129d9aa878428479 ascii256=397acc1e34dcb10f341dbd3de5460fd0434f356f4ac24d8280998d9c5e4afd05 rc=0 bytes=2451 tests/test_concat_stress.bas
 sha256=647d9ad03f5ef5ed47a32687b9e5f24d1d87f20b9661993ebd033347a22b5663 ascii256=d7c483f77e29e1fc01cad3f102f3d1537e796c007de43c4c2a542e32b3e7fd18 rc=0 bytes=11427 tests/test_control.bas
+sha256=eb331474a59b14cbb4b10a242d99e52a3dae902ccd8330db4a0147d37cec5d5c ascii256=93d63ba2a976ecf6e1fb6d91aaad54037dca7f37a359ac0ae22bd18029e13c65 rc=0 bytes=2090 tests/test_crossmod_declare_ansi_a.bas
+sha256=486a5220b239d60f53586a078f1d5467fbd567530d9127303291d0eb898ad52a ascii256=6761485915287f8763860226f95344fb642550c937c02502c2934e0b7bc4368c rc=0 bytes=1598 tests/test_crossmod_declare_ansi_b.bas
 sha256=d5c8e3a865ecfcb37fbcec057eee9faa5f13c99f295e7cca676fcd33023a64d5 ascii256=c6935e50b208f52203480867488edbc93d8442398b9373fbca21d877abcc8cf3 rc=0 bytes=4973 tests/test_date_display.bas
 sha256=257f685c82d3b394c1296303077b2dfefc370664459f76ec1248af86b7f206f5 ascii256=25e965a22e7ef0522ec0ace55dd4ea7757f18cc300f35e0dca9b9d846d6c1f79 rc=0 bytes=2491 tests/test_date.bas
 sha256=9b8be616ee925427a97f0f94887124eb7010b6616b2c9e787fb15dc7c465c122 ascii256=09d7a5c7272d75ad85ac22b0d41a26edafd8a10deabf0c7f8084b04c82d6dd46 rc=0 bytes=3702 tests/test_datefuncs.bas
@@ -1574,4 +1576,4 @@ sha256=538cd1b19944db4e43c215f269bf0abccce7c428bac715b077c816ae2409195a ascii256
 sha256=08c0c7379ff7ddbeb765a3f46541b4e5dfeaed48afaa6865a6f7dfd0e3e2373f ascii256=585c78d30cead1ead188690751ca5a0d5e8cb8d24efe17098e309180c8acd381 rc=0 bytes=55740 tests/ve_list/VeList.vbp
 sha256=4738d867e6b6de45ba2e6c80153353afb9ca83f6e68717c50aa481c2d598fc11 ascii256=8a3dda27c860326c8d0dd17889bc8a35c98b1af57c68abd69f3dced7c6b1d34b rc=0 bytes=15845 tests/ve_list/VeListMain.bas
 sha256=6db4176b16f0a76e9474367db681fd085e1605e14aa71dce0291e0d97b9dc486 ascii256=a388adcd0900370231546617a427df2db0ccb7887d6e62c004339e27b99f0cc4 rc=0 bytes=62874 tests/ve_units/Units.vbp
-# expectation-check=PASS
+# expectation-check=FAIL rc=1
