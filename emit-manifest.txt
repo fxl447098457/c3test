@@ -1,7 +1,7 @@
 # c3-exe sha256=58e12bba7d7951e520d066e51187abf549ea89bb101191c41c85e04dc0ace91f size=10750464
 # toolset pe-lnk=14.52 vs=18.13.12503.80 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm8z2it
-# arch=x64 inputs=1486
-# tier: hermetic=1373 env=113
+# arch=x64 inputs=1488
+# tier: hermetic=1375 env=113
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -1400,6 +1400,8 @@ sha256=a37692cdb285807f523865e8e4ee701b18e401f69c577aac860dfe75324ed3b8 ascii256
 sha256=da567e8eab1c9570bde19e26fd6e52bc9c08da79f9061db4fc05c025fae6e13e ascii256=9887e727879bb4948376a75ce71805620bcc422bbadb1e30d8e3a7aa62a77a33 rc=0 bytes=15543 tests/setcls/SetCls.vbp
 sha256=c99ef4b49645ea37c521213b1dffd3256e0cf3beb432521c387717a2396e8903 ascii256=b786f1a30835ac7f9796dbcff993a4cabc6e1157d8ab306773b813c9c57b1562 rc=0 bytes=10855 tests/setcls/SetClsMain.bas
 sha256=750bf8d3f65f6f71ab7ebd336895735026b6bfac0cb6ae0c415303e67e07b572 ascii256=4ae598ca1b94d4bb704a8b5835fe51b5a5c20afde2fe91b8986305a5b4ac538b rc=0 bytes=20696 tests/setobj/SetObj.vbp
+sha256=506152d1a235e28ab7753530aaa783f2f265cbca9522e2eb957728eb3b12d1b3 ascii256=7f5a475c8de6581ba10c7affb9c0850b501e175a02672fe8b6d6f139366d43eb rc=0 bytes=4335443 tests/SnowCalcBox/SnowCalcBox.vbp
+sha256=36a1943a050fe7ce22e9c068cd88e6fc069158f453970df003b07c819e162917 ascii256=9ee11cd4834ef00b809484da7e5ac827aa682e85cdbbd3e56a8d87f835093ebc rc=0 bytes=3376 tests/SnowCalcBox/Source/basSnowCalcBox.bas
 sha256=cfd847665eef9b37dea843665221eec68be238708ebbbe88192b42137695c66c ascii256=bfabe787029e361728b143c5e24aaf6492969a372539f481ca1ee92c2234ecca rc=0 bytes=5843 tests/strnul_drive/snd_main.bas
 sha256=1abf25954355b55f071d573caef7eb688b64a3f8aedc3ea0389979d8008b306d ascii256=bfabe787029e361728b143c5e24aaf6492969a372539f481ca1ee92c2234ecca rc=0 bytes=6000 tests/strnul_drive/snd.vbp
 sha256=e5c71f08668cc2841f5891050fc492a4142ded0e4bdeb78b662874a8844e7476 ascii256=98e663cef9769b134011300cb4ea222503434540b1f6b5fb9708162987c479c0 rc=0 bytes=73135 tests/syscolor/SysColor.vbp
@@ -1602,4 +1604,4 @@ sha256=15a2cdb45eea2d209354ee84149834949511cb906eb5fda6f41bdaa5d932152b ascii256
 sha256=08c0c7379ff7ddbeb765a3f46541b4e5dfeaed48afaa6865a6f7dfd0e3e2373f ascii256=585c78d30cead1ead188690751ca5a0d5e8cb8d24efe17098e309180c8acd381 rc=0 bytes=55740 tests/ve_list/VeList.vbp
 sha256=4738d867e6b6de45ba2e6c80153353afb9ca83f6e68717c50aa481c2d598fc11 ascii256=8a3dda27c860326c8d0dd17889bc8a35c98b1af57c68abd69f3dced7c6b1d34b rc=0 bytes=15845 tests/ve_list/VeListMain.bas
 sha256=1b0af125bd595c3474552ce3b44035a2e6316c1fd7b9c04ce03be56c965e1934 ascii256=bb9a31f5d5f4a350e98193f25072e9f4ab95b6750886774add61993213746cae rc=0 bytes=63521 tests/ve_units/Units.vbp
-# expectation-check=PASS
+# expectation-check=FAIL rc=1
