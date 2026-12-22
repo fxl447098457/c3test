@@ -1,4 +1,4 @@
-# c3-exe sha256=af406cef8fc955eb892749b15d042b6b0b62f3f2a6547e2d7bd70a12d3026db7 size=10912256
+# c3-exe sha256=edcb53ffec292f348a993ffcd7226a48a2d08d41c2931882b351801a2a7f9299 size=10911744
 # toolset pe-lnk=14.52 vs=18.13.12503.80 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm8z2it
 # arch=x64 inputs=1527
 # tier: hermetic=1406 env=121
@@ -1651,4 +1651,4 @@ sha256=15a2cdb45eea2d209354ee84149834949511cb906eb5fda6f41bdaa5d932152b ascii256
 sha256=08c0c7379ff7ddbeb765a3f46541b4e5dfeaed48afaa6865a6f7dfd0e3e2373f ascii256=585c78d30cead1ead188690751ca5a0d5e8cb8d24efe17098e309180c8acd381 rc=0 bytes=55740 tests/ve_list/VeList.vbp
 sha256=4738d867e6b6de45ba2e6c80153353afb9ca83f6e68717c50aa481c2d598fc11 ascii256=8a3dda27c860326c8d0dd17889bc8a35c98b1af57c68abd69f3dced7c6b1d34b rc=0 bytes=15845 tests/ve_list/VeListMain.bas
 sha256=1b0af125bd595c3474552ce3b44035a2e6316c1fd7b9c04ce03be56c965e1934 ascii256=bb9a31f5d5f4a350e98193f25072e9f4ab95b6750886774add61993213746cae rc=0 bytes=63521 tests/ve_units/Units.vbp
-# expectation-check=FAIL rc=1
+# expectation-check=PASS
