@@ -1,7 +1,7 @@
 # c3-exe sha256=c4a0e9e59fc29893a60cff20fa0f4ddf12e2832be8410f7b108af0c04dcb7408 size=10987520
 # toolset pe-lnk=14.52 vs=18.13.12503.80 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm8z2it
-# arch=x64 inputs=1531
-# tier: hermetic=1410 env=121
+# arch=x64 inputs=1532
+# tier: hermetic=1411 env=121
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -1623,6 +1623,7 @@ sha256=3f9d3e629f80e71f95a040fa4caa8186a4f66a92e17b4f5e75f194cdca30d24f ascii256
 sha256=8f7b6ffb06f9a3e309b875830e9bd530ad2789d67e3e11f56b6e495c1a2ed9eb ascii256=874fdd68e9187042322b46cc1b87dcf8120a23e01fc80cc312b6167b5bbc8d16 rc=0 bytes=2705 tests/tu_main.bas
 sha256=97e777d21e27d55fcb3ee79e6d316af839f326fdbbc68a0a080a91d0f60170a7 ascii256=e9a43df89113ba0ecdf903f4c824ccb95699cc4d66529ca01b36224b8af340fa rc=0 bytes=32923 tests/typeof/Tof.vbp
 sha256=3c25e9b9a64c12845bb814b4df8a417d44ce1cd2ff1aa0c1358e6a1238ca8179 ascii256=b4991be1da9a57990c8663bc7f3365293fcf788f8ea2332a8283e8701504b765 rc=0 bytes=9167 tests/typeof/TofMain.bas
+sha256=efe623c281c62290d394a83a935aaa669acd2c644ed87598b166a04d9093f38d ascii256=245f479cb1e02898151dcdff3430660959e5879c6de827fdd8d99e413632dda8 rc=0 bytes=22796 tests/uc_print_container/uc_print_container.vbp
 sha256=0c8d033f66048179d94550fc990bd4f927b5e808a6145ead135f1c5e3b5e3bc9 ascii256=3573c56803d5cb65256557da235b1d34f9ebb1cfe9019f1beaeac563de0774b3 rc=0 bytes=43270 tests/ucSegmentedControl/mIOleInPlaceActivate.bas
 sha256=3b777a6280b19b733545f25980eea51cd184e4917e70abcd250bf72316b265ab ascii256=0734f5b65cfc6ff27d6e2209d276ce5eef0cd58a1de2ccec3b5c2f9782028583 rc=0 bytes=1018713 tests/ucSegmentedControl/SegmentedControl.vbp
 sha256=f92853b763e65e012243b3f9a69ca14fcbc86eb1fc2874130a458c6faef763be ascii256=8484917596f2e9ab93d717321bba80e06b60cb2eb9a4aeccb8bb5ce21df47ffb rc=0 bytes=30365 tests/ucSlider_2022/modIOleInPlaceActiveObject.bas
