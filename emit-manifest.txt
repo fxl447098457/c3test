@@ -1,7 +1,7 @@
-# c3-exe sha256=e8fb23607f84a691553d5a64b6fb7e731cb3f59f0ec5e2d5c793d1019b00680e size=10988032
+# c3-exe sha256=6c8135568df92f89994803684d00a8b909934948dcd29ec1b9bf1ebc15fb9737 size=10988544
 # toolset pe-lnk=14.52 vs=18.13.12503.80 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm8z2it
-# arch=x64 inputs=1533
-# tier: hermetic=1412 env=121
+# arch=x64 inputs=1535
+# tier: hermetic=1414 env=121
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -1078,6 +1078,8 @@ sha256=349e691e8011c1d282ce5106ec9ec0e00950c731c5d2adfd3cb0f90bc9ecd10c ascii256
 sha256=72d1b5a1b04c27d8c910698f74ef4116bac1f6c53a4c533216a9ce004a5ab382 ascii256=787967f47d1277faa984cda357d244e61fab39564fd5267400a2b7247eb002ed rc=0 bytes=1121127 tests/Charts 2020/ucTreeMaps/Proyecto1.vbp
 sha256=b61e44e88431d2087920acbb47bc26344735926df7f98adefe0806ebbf2e071e ascii256=6795371efbc0e88c87ded7decb6129a5c0e638515d739dee2e6ef9a53cc73d5a rc=0 bytes=6621 tests/CheckBoxComboGeneral/modMain.bas
 sha256=966f733cb6cd513e21d5463c5ed934bbfb4c9b339cacb032b61425fa7ae7ffa6 ascii256=f71682cbf8a4c91cb7702655a73a773175ca827092cfa0fef0038b087131878b rc=0 bytes=468377 tests/CheckBoxComboGeneral/prjCheckBoxCombo.vbp
+sha256=1df75f8e13709e0e7c7f4ade3d6b4540aff166fc09044ffd7e3ba5a2e4df5488 ascii256=1dceacd1f0eb589eb56bd921da615bb1d8849d702719ca44d62e10c9fa9ace0c rc=0 bytes=8814 tests/class_default_chain/ClassDefaultChain.vbp
+sha256=870ae24db895fa1d8ec7aec0f657fabcf9684cb53e4dd4cb63d8155ac30d07fc ascii256=46da79ce5fd57af132287d16c26c645f297c901a950fb67dddefd1b5096685ca rc=0 bytes=2911 tests/class_default_chain/Main.bas
 sha256=e29fd58ba506fc094b4878b057eab3ac5798376385429b5a75db278b2aa9d9b8 ascii256=40a7bba509b4e85894735208de206593c5ba70d0212ead4d1405fdd73f3abcd3 rc=0 bytes=99452 tests/cls_inh/Inh.vbp
 sha256=a6596d6c002b409497a1e44b601b242643e7589c5847760ce89d17b50ad59a88 ascii256=2791c5e66efb80148f073e60cf913b24ff3f335df7393445fecba52df5fbb399 rc=0 bytes=40353 tests/cls_inh/InhMain.bas
 sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ascii256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 rc=1 bytes=0 tests/cls_neg/ci_n02_not_class.bas
