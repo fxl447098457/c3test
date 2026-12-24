@@ -1,7 +1,7 @@
-# c3-exe sha256=a864751a15d73d38899c7c8aa729620ca3f49c9a0633d6a75e57b5298a9906c1 size=11086848
+# c3-exe sha256=b4ac14f85e6bfaaf6f3b8f97a7939cd102b1aef5edebb622f2129a8b4cfbf91a size=11085824
 # toolset pe-lnk=14.52 vs=18.13.12503.80 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm8z2it
-# arch=x64 inputs=1564
-# tier: hermetic=1443 env=121
+# arch=x64 inputs=1566
+# tier: hermetic=1445 env=121
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -1067,6 +1067,8 @@ sha256=915edfdaec5a24fca554900d9a88819c8d6b72a7740cb7039a6dad1e8e7dd141 ascii256
 sha256=1515d202ad6d9b6d1c29e15162d6639b6a92ac27b52a425449fc679a17a7594c ascii256=032f21edb868b071e3a7b2a18f6bd7d06c1c6704c1c2cce618037d219f90fa9c rc=0 bytes=3136 tests/b882_doevents_adaptive_wait/ModB882.bas
 sha256=49cf0cc38c4bbd8619315dbe661bfaf360efee520fde2daa9c14a5b6f5cce6bd ascii256=ca8ea24600ea087e538dadde3fbcc45cfea006ad4bdfaa0ed2084a20f46a0254 rc=0 bytes=6984 tests/b884_inline_intdiv/B884.vbp
 sha256=667af58786b32c3fd60277cc5fb86f63a5cce0f1526c84a78d220438681adf8f ascii256=ca8ea24600ea087e538dadde3fbcc45cfea006ad4bdfaa0ed2084a20f46a0254 rc=0 bytes=6833 tests/b884_inline_intdiv/ModB884.bas
+sha256=9be0ccae12b4d910fa92709d193e478014093207c468867f25daf15654c5ca90 ascii256=50970aa459042101540fea1858fd113b083886ccca277ebedfbfe5d583772e93 rc=0 bytes=5914 tests/b886_inline_variant_pred/B886.vbp
+sha256=e231f41da516a1eba1035abf09b0feb26f4e4d0d91c066c57da0349cfbf9f9f5 ascii256=50970aa459042101540fea1858fd113b083886ccca277ebedfbfe5d583772e93 rc=0 bytes=5763 tests/b886_inline_variant_pred/ModB886.bas
 sha256=c331fb4effae67786b70ebbd88aaf3844b73ca2679d95243f8df03a6aa18a218 ascii256=d9c4ec38bda69416dd0863d826a222958e3bcae23bd72bfd1ca221c6f58834ca rc=0 bytes=8901 tests/BalloonTooltips/mdlSubclass.bas
 sha256=ace0bc7b1b54d2eaef125bf5984fce3e24d05968d0cd583531fe3e9dce353588 ascii256=60ad172c5465ecf4a58487c8ffec49c54d5cd0961cb51a6f40404ec44e4170d6 rc=0 bytes=93257 tests/BalloonTooltips/prjBalloonTooltips.vbp
 sha256=5ecb051ca7b8302c108230c95f0baab038fe62d345e5669fc3a725574b1cd187 ascii256=686a6a7826bad11b3fd8e1f4050f840fc0020deb3ece65a9801767b9507798fe rc=0 bytes=22672 tests/btnfocus/BfApp.vbp
