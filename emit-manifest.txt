@@ -1,7 +1,7 @@
-# c3-exe sha256=befad5aaac87687ae75c92006f61147e90175084495b60ea28c53c81c9f35f63 size=11106304
+# c3-exe sha256=79e0f7f01e2d409273146f4a64009ccddb6949c47d25de4f37f273746a635de6 size=11106816
 # toolset pe-lnk=14.52 vs=18.13.12503.80 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm8z2it
-# arch=x64 inputs=1572
-# tier: hermetic=1451 env=121
+# arch=x64 inputs=1573
+# tier: hermetic=1452 env=121
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -1075,6 +1075,7 @@ sha256=cb6cd762db5b1486c91484495a2db78cfebc45c5a897c587c8efb90daee8d2e6 ascii256
 sha256=670a0caced8c0bfd284c656933adf30659b61cbd98875063490a61638917912f ascii256=0f77f8ff4799e7726a83d5a2f02003758cc441b3ad1363611e7952f1e9bd0d5b rc=0 bytes=7267 tests/b888_com_project_fastcall/ModB888.bas
 sha256=ca0f708a2f0fdd22711bbeed333878fc6b84e965ce90469fc74d008681a4b528 ascii256=545e3633c18edcc6e224f54f131efd175f005117b61424a207cff5aca93a2a8d rc=0 bytes=23894 tests/b889_draw_font_hotpath/B889.vbp
 sha256=33357e4109d7193798b9ba0a9fa7db17fc1b9c386a429bbaf705b9edf939211a ascii256=9cb6f19a2c85fc849aae910f1d623243dcc3089365d7f64c6ca32779e00257ab rc=0 bytes=16433 tests/b890_draw_fill_noop/B890.vbp
+sha256=90df823b99d021131e6d617c96e517fb036ef3947892451e05a1d53fe9650a40 ascii256=48eeacb4f4d14e714c41feddb754b7b6a559795556c4542492ae37f535fc6886 rc=0 bytes=11602 tests/b891_text_dc_hotpath/B891.vbp
 sha256=c331fb4effae67786b70ebbd88aaf3844b73ca2679d95243f8df03a6aa18a218 ascii256=d9c4ec38bda69416dd0863d826a222958e3bcae23bd72bfd1ca221c6f58834ca rc=0 bytes=8901 tests/BalloonTooltips/mdlSubclass.bas
 sha256=ace0bc7b1b54d2eaef125bf5984fce3e24d05968d0cd583531fe3e9dce353588 ascii256=60ad172c5465ecf4a58487c8ffec49c54d5cd0961cb51a6f40404ec44e4170d6 rc=0 bytes=93257 tests/BalloonTooltips/prjBalloonTooltips.vbp
 sha256=5ecb051ca7b8302c108230c95f0baab038fe62d345e5669fc3a725574b1cd187 ascii256=686a6a7826bad11b3fd8e1f4050f840fc0020deb3ece65a9801767b9507798fe rc=0 bytes=22672 tests/btnfocus/BfApp.vbp
