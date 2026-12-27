@@ -1,7 +1,7 @@
-# c3-exe sha256=b30f6f83fbacfa26fd44e2ca8c9cce1383eed9fcb54223f1e70f367c7d7dfaf2 size=11299328
+# c3-exe sha256=8859deaf7d816178fe9faa916d24cbdc7801e0e64ea1ece8da3a6cfe37696051 size=11332608
 # toolset pe-lnk=14.52 vs=18.13.12503.80 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm8z2it
-# arch=x64 inputs=1674
-# tier: hermetic=1539 env=135
+# arch=x64 inputs=1675
+# tier: hermetic=1539 env=136
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -61,6 +61,7 @@
 # env=tests/b951_dispid_cache_vtbl/B951.vbp :: createobject-progid
 # env=tests/b951_dispid_cache_vtbl/Mod951.bas :: createobject-progid
 # env=tests/b952_sstab_caption_width/B952SSTab.vbp :: ocx-object
+# env=tests/b953_imagecombo/B953ImageCombo.vbp :: ocx-object
 # env=tests/cc_act/Act.vbp :: createobject-progid
 # env=tests/cc_act/ActMain.bas :: createobject-progid
 # env=tests/cc_demo/DemoClient.bas :: createobject-progid
@@ -1189,7 +1190,8 @@ sha256=e8ad7610af47703b62ebbf30423eca898d01c5dfc8b856acaa9365f47f1af564 ascii256
 sha256=c9cd35cd4966042b5231e0641dda4f24b75c864573aebbfbe351f058483eab17 ascii256=da42257306086c00d6e1a09dbc3a92956bf54cae85e9320616f6ac3b275924b3 rc=0 bytes=4651 tests/b948_optional_enum_default_vba_module/Mod948.bas
 sha256=48782579e40c686e441102ff4fc6abb1f2f72dec9f6558ae4499f21d74fe8e34 ascii256=8f468144b4ff763ceec308d09dd63ff0acc46981aeaf723b568ab04b356c62d4 rc=0 bytes=14078 tests/b951_dispid_cache_vtbl/B951.vbp
 sha256=989df8a1ee924438f5a1d28fee860e4285267827381f0efba39fd0f3621261cf ascii256=8f468144b4ff763ceec308d09dd63ff0acc46981aeaf723b568ab04b356c62d4 rc=0 bytes=13924 tests/b951_dispid_cache_vtbl/Mod951.bas
-sha256=cccb3deaee317e122e8e51bf770a12b375a0c5cb0f4d7e686c5a14dc17ba9204 ascii256=00845d0c7c1ae48c1858ce9a21033be1ccfb1e64fadf901b848d7358c16c841f rc=0 bytes=15976 tests/b952_sstab_caption_width/B952SSTab.vbp
+sha256=fad7960ada1693861ff345f92f0255a172b7f9b61af6bbd5f82d2f747de6d314 ascii256=7a38e9861321a09b792ffc9968aa995ddcba0c958aad1d1a7a40c4d2f110abc2 rc=0 bytes=16904 tests/b952_sstab_caption_width/B952SSTab.vbp
+sha256=e2a38801a1dc3541c88e4b1b39cfc9dab0abfc4c86bf1e5981ed26fab82821b6 ascii256=f41ec7a86ba4c2454df9eb86295be350874862b2e9ef822870c35fbe0c2769d0 rc=0 bytes=25032 tests/b953_imagecombo/B953ImageCombo.vbp
 sha256=dc4b6d9dcd8ec80f4ecc29ae4e72be9cef03fba0872adb8497f71c1023fb92a1 ascii256=61bc3e13a0a026666c6eddc2ebd9e4f265f7cd73bab16ac5ef6153f18788f071 rc=0 bytes=8973 tests/BalloonTooltips/mdlSubclass.bas
 sha256=4823e84a39f4e9af30047d3362660ab91d7ef60c90cf24f941896bd4219f0013 ascii256=0aa2999a46c2aaac4d23414e708c29be8875a01e3b73e999aef0dc152366020f rc=0 bytes=94731 tests/BalloonTooltips/prjBalloonTooltips.vbp
 sha256=73f4f14411fcd50efab215eef2c13185e3326f668ce33fbaa6ec1796cb569238 ascii256=1767cbe562a64d0b3ccf98bbe947c9af0a69ab8ba81290ff17d059c5b7026f61 rc=0 bytes=22911 tests/btnfocus/BfApp.vbp
@@ -1246,7 +1248,7 @@ sha256=84915db75abcffe11aba7a33eee0bfd60f1f166e3b91d3ceb85a56f4b099b0c9 ascii256
 sha256=71147ff350de88eafcd7342e937961f3da968b276de7d6d6c8b385e87814d588 ascii256=5970a097c7ba576abcd5cc79649d89f40fe6b4e0d4ddc5e6443d1e6463e1609a rc=0 bytes=36436 tests/ComCtlsDemo/Builds/RichTextBox/RichTextBoxBase.bas
 sha256=d96cd4a6ce3788c8d38f927d6e204bcf31cfe4fdacbdab42abc28ad92e5ba554 ascii256=cdcdfb40ff4247d7336f5d2945716e0ed1497035bc7f5f8392a1ea62a0f08898 rc=0 bytes=19207 tests/ComCtlsDemo/Builds/VirtualCombo/VirtualComboBase.bas
 sha256=1b947cefd9b8d1de3a5767965d02e9f70e2c14aed757614d73ff893d9f0da72d ascii256=13e4c9bd342ba888fab7f0f0481e58c5a2096259ac9b1819225d786eaba9d634 rc=0 bytes=103948 tests/ComCtlsDemo/Builds/VTableHandle.bas
-sha256=1ae2cb61811401b0058d99b00e71252ec4d505d5630ce775c23678a2c4d9359b ascii256=cedc95fe48d6224ce0270fda2b86fd2422e0c2e6ea3b1b7813032007a3c00e20 rc=0 bytes=16127704 tests/ComCtlsDemo/ComCtlsDemo.vbp
+sha256=882a2e702a52357362f7d4662462700d84e23de3fcd1bbdce53c86856bd573a6 ascii256=b7bdd46d52efc3f918fe1d44605f4e7142d53dd8adb0a8650a7c7c1489769104 rc=0 bytes=16127846 tests/ComCtlsDemo/ComCtlsDemo.vbp
 sha256=09fe8b3ea9349ccbc90981e3e9430e2c736316ae41a8dbabc1809df291b99e78 ascii256=53c233b9760a66d06b19c5b37f547784399f057beaf2408f5b17e3f8eea7f504 rc=0 bytes=226719 tests/ComCtlsDemo/Common/Common.bas
 sha256=5356e4143256148b87512a37a6662486bdf102b9d5590354af232cdf94faece7 ascii256=994d036c3cab9a8a8e7aa18e64c5ecd0cc8e88f864dfd37892ee7d8173686824 rc=0 bytes=4643 tests/ComCtlsDemo/Common/Startup.bas
 sha256=bc1cec5bb3f26892ddd1579ee8ecf0252eab13c6761fff4ea8e4af001c25f152 ascii256=4822af322bc4fd4b2cb7e867459a0315d791875bfe24c9b2dae1ced4f38afaf2 rc=0 bytes=110898 tests/ComCtlsDemo/Common/VisualStyles.bas
