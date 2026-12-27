@@ -1,7 +1,7 @@
-# c3-exe sha256=bc28c41f3d427308a5eeaf6b9388c31b7c9382e938b841438d98dc44e88e8c56 size=11377664
+# c3-exe sha256=201f85cc5349ca08ce1e3c5ab2f9074d2266ba04a705e058994efdf24fc6d017 size=11378176
 # toolset pe-lnk=14.52 vs=18.13.12503.80 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm8z2it
-# arch=x64 inputs=1676
-# tier: hermetic=1539 env=137
+# arch=x64 inputs=1677
+# tier: hermetic=1539 env=138
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -63,6 +63,7 @@
 # env=tests/b952_sstab_caption_width/B952SSTab.vbp :: ocx-object
 # env=tests/b953_imagecombo/B953ImageCombo.vbp :: ocx-object
 # env=tests/b954_datagrid_ado_snapshot/B954DataGrid.vbp :: typelib-ref+ocx-object
+# env=tests/b954_datagrid_ado_snapshot/B954DataGridNoOcx.vbp :: typelib-ref
 # env=tests/cc_act/Act.vbp :: createobject-progid
 # env=tests/cc_act/ActMain.bas :: createobject-progid
 # env=tests/cc_demo/DemoClient.bas :: createobject-progid
@@ -1193,7 +1194,8 @@ sha256=48782579e40c686e441102ff4fc6abb1f2f72dec9f6558ae4499f21d74fe8e34 ascii256
 sha256=989df8a1ee924438f5a1d28fee860e4285267827381f0efba39fd0f3621261cf ascii256=8f468144b4ff763ceec308d09dd63ff0acc46981aeaf723b568ab04b356c62d4 rc=0 bytes=13924 tests/b951_dispid_cache_vtbl/Mod951.bas
 sha256=fad7960ada1693861ff345f92f0255a172b7f9b61af6bbd5f82d2f747de6d314 ascii256=7a38e9861321a09b792ffc9968aa995ddcba0c958aad1d1a7a40c4d2f110abc2 rc=0 bytes=16904 tests/b952_sstab_caption_width/B952SSTab.vbp
 sha256=e2a38801a1dc3541c88e4b1b39cfc9dab0abfc4c86bf1e5981ed26fab82821b6 ascii256=f41ec7a86ba4c2454df9eb86295be350874862b2e9ef822870c35fbe0c2769d0 rc=0 bytes=25032 tests/b953_imagecombo/B953ImageCombo.vbp
-sha256=70afad1db0fd0689ba43b378ab0aabbebd955b1aaf098d5c92fbc7d82a3dc095 ascii256=b2963b506192e3e3037129d25fab1d75be043c793fd2dcedc9070fde765c64bc rc=0 bytes=15875 tests/b954_datagrid_ado_snapshot/B954DataGrid.vbp
+sha256=d03d8804e3bedd3821113ba2ced75936a5684244a9a86f2b8cff460c48ec8b5b ascii256=0b1ce52582b2f4e3eb8962959a98165c100ab4984acaa80e468f0af1e5f4f8bd rc=0 bytes=15809 tests/b954_datagrid_ado_snapshot/B954DataGrid.vbp
+sha256=bcc24fff81a0559a6749ae83368d2f8132f8a87d3c2784e986c705ff3ae761df ascii256=0b1ce52582b2f4e3eb8962959a98165c100ab4984acaa80e468f0af1e5f4f8bd rc=0 bytes=15819 tests/b954_datagrid_ado_snapshot/B954DataGridNoOcx.vbp
 sha256=dc4b6d9dcd8ec80f4ecc29ae4e72be9cef03fba0872adb8497f71c1023fb92a1 ascii256=61bc3e13a0a026666c6eddc2ebd9e4f265f7cd73bab16ac5ef6153f18788f071 rc=0 bytes=8973 tests/BalloonTooltips/mdlSubclass.bas
 sha256=4823e84a39f4e9af30047d3362660ab91d7ef60c90cf24f941896bd4219f0013 ascii256=0aa2999a46c2aaac4d23414e708c29be8875a01e3b73e999aef0dc152366020f rc=0 bytes=94731 tests/BalloonTooltips/prjBalloonTooltips.vbp
 sha256=73f4f14411fcd50efab215eef2c13185e3326f668ce33fbaa6ec1796cb569238 ascii256=1767cbe562a64d0b3ccf98bbe947c9af0a69ab8ba81290ff17d059c5b7026f61 rc=0 bytes=22911 tests/btnfocus/BfApp.vbp
