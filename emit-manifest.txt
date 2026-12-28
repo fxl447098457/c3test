@@ -1,7 +1,7 @@
-# c3-exe sha256=12753a100220dc3a8990d4191088ab92612508c1579656180eb85442260e8aff size=11529728
+# c3-exe sha256=749dd31ac2655938f8f9eb2e9fde5001960d1a89e2aecf3370ee90c343d32f46 size=11575296
 # toolset pe-lnk=14.52 vs=18.13.12503.80 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm8z2it
-# arch=x64 inputs=1682
-# tier: hermetic=1542 env=140
+# arch=x64 inputs=1683
+# tier: hermetic=1542 env=141
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -66,6 +66,7 @@
 # env=tests/b954_datagrid_ado_snapshot/B954DataGridNoOcx.vbp :: typelib-ref
 # env=tests/b955_uc_picture_paint_datagrid_hover/B955PaintHover.vbp :: typelib-ref+ocx-object
 # env=tests/b961_adodb_raw.bas :: createobject-progid
+# env=tests/b962_winhttp_native.bas :: createobject-progid
 # env=tests/cc_act/Act.vbp :: createobject-progid
 # env=tests/cc_act/ActMain.bas :: createobject-progid
 # env=tests/cc_demo/DemoClient.bas :: createobject-progid
@@ -1203,6 +1204,7 @@ sha256=429e7533e37fa143d6e264b1a8ce87b67c120cfe6594e9f79f4905fba79ccb6c ascii256
 sha256=e5085fda20f341595c319c11bdd8cbf6e2e5645e1fcaf044dcdfdaf6176ed9a2 ascii256=465ba8b5e5e13942174760af8138a0645c66f1fd9bbf43182e9f3484e17c3069 rc=0 bytes=2714 tests/b960_datagrid_typed_field.bas
 sha256=5b11bc379557cb85ae08e176fdb5c47a3bef3ed1847fdccecbb5051c1c20bd2d ascii256=37edbfa4b54f62bbdd7c1aa55f794fb39bb260d714c65d0fcb489f785ab94d77 rc=0 bytes=2010 tests/b960_ongoto_implicit_var.bas
 sha256=5e89ecc7f7442b6ae5e5206e44a108719dbe3b09d2ca0f48e1c1092448d71c54 ascii256=9f9126014809926359ce82387902086d6cf7a76beeb4105d76a89d02d969e716 rc=0 bytes=16213 tests/b961_adodb_raw.bas
+sha256=2fc806114682505bd94170d13c8085417e697cccbf78bc07c2cc42515d612ae9 ascii256=8c823a77f4d8d645cbb62d4713805259bd7f2987c4cdd39e42b5f777f8fc359a rc=0 bytes=11586 tests/b962_winhttp_native.bas
 sha256=dc4b6d9dcd8ec80f4ecc29ae4e72be9cef03fba0872adb8497f71c1023fb92a1 ascii256=61bc3e13a0a026666c6eddc2ebd9e4f265f7cd73bab16ac5ef6153f18788f071 rc=0 bytes=8973 tests/BalloonTooltips/mdlSubclass.bas
 sha256=4823e84a39f4e9af30047d3362660ab91d7ef60c90cf24f941896bd4219f0013 ascii256=0aa2999a46c2aaac4d23414e708c29be8875a01e3b73e999aef0dc152366020f rc=0 bytes=94731 tests/BalloonTooltips/prjBalloonTooltips.vbp
 sha256=73f4f14411fcd50efab215eef2c13185e3326f668ce33fbaa6ec1796cb569238 ascii256=1767cbe562a64d0b3ccf98bbe947c9af0a69ab8ba81290ff17d059c5b7026f61 rc=0 bytes=22911 tests/btnfocus/BfApp.vbp
@@ -1825,4 +1827,4 @@ sha256=218ef398685f81f8c6c0683bebc446034387898d0401c6b39e13e1a647628d3a ascii256
 sha256=a3a7d33e44de4901ca5b821d3f4e3bff6105b22bfead9dd41cda3833c4fe5dc7 ascii256=7e926e3565f4e4796a8fffb47e0d7a30a3c78ce1cde64a10612b87e4dad3b351 rc=0 bytes=58189 tests/ve_list/VeList.vbp
 sha256=4738d867e6b6de45ba2e6c80153353afb9ca83f6e68717c50aa481c2d598fc11 ascii256=8a3dda27c860326c8d0dd17889bc8a35c98b1af57c68abd69f3dced7c6b1d34b rc=0 bytes=15845 tests/ve_list/VeListMain.bas
 sha256=817edf4a1ec8b4d5467b51d63236ac0f5355ccd2fc8bde7e59a053ce58bd51c6 ascii256=fa8dcbcd99552dfd16383c4f450697808f09c0d11654c610d7c9bf03552bd1cc rc=0 bytes=66679 tests/ve_units/Units.vbp
-# expectation-check=PASS
+# expectation-check=FAIL rc=1
