@@ -1,7 +1,7 @@
-# c3-exe sha256=911bfb4fbe3ba61baadc4308b3d475f6bc775e92c341b0c0e62350318163380b size=12035584
+# c3-exe sha256=4cac9f854e3c3d11a86c9312b94be028064d5f05c059b870aef2a36ab86f32c8 size=15083008
 # toolset pe-lnk=14.52 vs=18.13.12503.80 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm8z2it
-# arch=x64 inputs=1699
-# tier: hermetic=1543 env=156
+# arch=x64 inputs=1701
+# tier: hermetic=1543 env=158
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -120,6 +120,8 @@
 # env=tests/NewTab-test/Test.vbp :: ocx-object
 # env=tests/regexp_native/ReApp.vbp :: createobject-progid
 # env=tests/regexp_native/ReMain.bas :: createobject-progid
+# env=tests/scriptcontrol_qjs/main.bas :: createobject-progid
+# env=tests/scriptcontrol_qjs/sc_qjs.vbp :: createobject-progid
 # env=tests/setcls/SetCls.vbp :: createobject-progid
 # env=tests/setcls/SetClsMain.bas :: createobject-progid
 # env=tests/TeeChartChartDisplay/DisplayProject.vbp :: ocx-object
@@ -1649,6 +1651,8 @@ sha256=b060c99a5a79745d65d7505c83477800337dad50464072db5d2c55b96904a087 ascii256
 sha256=8ed849a3bda3ccead9391d37a79a2859a71ec6c78cd57c9f085d872de21c5beb ascii256=af8f691f7afc4bb53d8de257a2b6a4df699c5f391370fbcbeca8d4041e0b8c1b rc=0 bytes=15084 tests/sbfont/SbFont.vbp
 sha256=7933bf37cf316c650fc52973e5e16a8931b1af2dd83acef649b2b58aa0f565d1 ascii256=691a4ad7af1c641ece6f5a297493784ff78b572183bd2aa87157f10eda3b27c6 rc=0 bytes=27031 tests/sbhm/SbHm.vbp
 sha256=3dced01f8e5bb26222a8c243e3fac5a64455fdf7566de0656f5ddbd514afbdec ascii256=08317d7db2b38527057185a210b00518972ee2a386cd37db291e2a281aaa3aa0 rc=0 bytes=16322 tests/scalemode/ScaleMode.vbp
+sha256=5b27c31514ba6510c3048682ef26fcef92b1c5b9aa006f8d536f09f112f76d77 ascii256=b0b3f103a6624d2b61d0c49e743884cdc1c4ef2a089dc3af2a63af3b7229d60b rc=0 bytes=13241 tests/scriptcontrol_qjs/main.bas
+sha256=9befb9070abecbe14901b72f7a197733225d4b4e04db1888b506094337b38105 ascii256=b0b3f103a6624d2b61d0c49e743884cdc1c4ef2a089dc3af2a63af3b7229d60b rc=0 bytes=13396 tests/scriptcontrol_qjs/sc_qjs.vbp
 sha256=13764155b2c458fad8e877688314a307a131d554e68d3676c6f0a45ce97a51c4 ascii256=24093a34e696d5bdd9365190c234e560561eaba0101de7007db9b0c1ced39736 rc=0 bytes=15951 tests/setcls/SetCls.vbp
 sha256=f5787d1d4ad686371896ee57e07eddf6d16fc54b5adb6bbafa6dd91dd07ac2d3 ascii256=a4c0ca565ca96921f10cac471aa4a878cd1f65c374b3969807f7570d280dcd52 rc=0 bytes=10873 tests/setcls/SetClsMain.bas
 sha256=8bb8703cdaaf2609e6633774142aae9f1768456f71fba869b7e9468296a478a4 ascii256=662c90bc4c40145741515372cef23699b23243f7a3e080ac431a27f16bf29330 rc=0 bytes=21096 tests/setobj/SetObj.vbp
