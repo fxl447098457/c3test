@@ -1,7 +1,7 @@
 # c3-exe sha256=48a8299d967b6e0cd5ce896fd3657f0ec4b32a29adad1f1594973cf944f48a0a size=15093760
 # toolset pe-lnk=14.52 vs=18.13.12503.80 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm8z2it
-# arch=x64 inputs=1701
-# tier: hermetic=1543 env=158
+# arch=x64 inputs=1704
+# tier: hermetic=1545 env=159
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -100,6 +100,7 @@
 # env=tests/declare_out/declare_cwex_lit_com.bas :: createobject-progid
 # env=tests/dict_native/DictApp.vbp :: createobject-progid
 # env=tests/dict_native/DictMain.bas :: createobject-progid
+# env=tests/ebuilder_vbg_group/App.vbp :: typelib-ref
 # env=tests/fgz_fix005a/FgzFix005a.vbp :: createobject-progid
 # env=tests/fgz_fix005a/ModProbe005a.bas :: createobject-progid
 # env=tests/fgz_fix011/FgzFix011.vbp :: typelib-ref
@@ -1369,6 +1370,9 @@ sha256=ec7cae97ee596e979cdc756086200ab2c184458e10518d90133bd9c0094fdbab ascii256
 sha256=0d892e94ea890c068d0fdde5aa3faae739c5444bd10fb2a1bc4e51571f71913d ascii256=7a55cf265aec9b5d6453c10be60483c3daf06cca32965eb1782811266f387fd0 rc=0 bytes=5530 tests/dict_native/NewBind.bas
 sha256=908e64785ee2922d3dfce579f4efb416be39e52108433786b0d99c4d757805f1 ascii256=4bf636e1ce1b8f00bdf3666a3c672f0cb35c5b31afb0745f0d51af979be6f026 rc=0 bytes=4500 tests/diff_smoke.bas
 sha256=58f7235c3e239cf9067c6875a5055bc7a971dec9a99f2cf00b9457d8c41bf370 ascii256=4bf636e1ce1b8f00bdf3666a3c672f0cb35c5b31afb0745f0d51af979be6f026 rc=0 bytes=4662 tests/diff_smoke.vbp
+sha256=e8d09a145884f3f23b9784a18767f2f23e8ee48194e692ae872f1a3d8edafc61 ascii256=5a8c7b500e132d5ccd29293d6e9bbf73262117325cc822a003db69d02ea6100d rc=0 bytes=16799 tests/ebuilder_vbg_group/App.vbp
+sha256=41f73a45a21dcf51bad161a0c90a87b01ad498dea4dbc103df8a8274af1922e1 ascii256=df4db0939f7e462bdb71b132b18aa0393722f22108d579863581795c45a1d091 rc=0 bytes=6173 tests/ebuilder_vbg_group/Lib/LibPrj.vbp
+sha256=f73e90a2ae418d6ec2e3122180402ac4d4c753694152b948796d497b03c27d8c ascii256=bb550668917047f5d3d01308cc89a33881a05187c880661955be72c070c90b45 rc=0 bytes=9242 tests/ebuilder_vbg_group/ModMain.bas
 sha256=363cda325f26858b5e32848de1f67bad05cadd0eae6eb7a48b831b26c468534e ascii256=362a6870d1398861f11169ff86122d8851d6d7a81345cf102e02355e4ab5416e rc=0 bytes=63829 tests/epmmdi/EpmMdi.vbp
 sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ascii256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 rc=1 bytes=0 tests/erase_neg/EraseNeg.bas
 sha256=0dfbe4ab327bc8174cd5d446e05c7cd088ea006eeeeb3549b7a2507d96878642 ascii256=fe13a4fff0402cf0d1a12b54164b7480d255e24f6d5ece54507ce18cf2a4e107 rc=0 bytes=5827 tests/erase_sub/EraseSub.vbp
