@@ -1,7 +1,7 @@
-# c3-exe sha256=6496217781ba37679812ee587d09628cd22de306329b1598ec0e42e064f82221 size=15139840
+# c3-exe sha256=71826484c2db22fd2db0b3b9f636146b65b42dd4b5b8cfa82785dddee79837a8 size=15141888
 # toolset pe-lnk=14.52 vs=18.13.12503.80 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm8z2it
-# arch=x64 inputs=1706
-# tier: hermetic=1547 env=159
+# arch=x64 inputs=1709
+# tier: hermetic=1550 env=159
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -1303,6 +1303,9 @@ sha256=262e4cc728f8789a375be7b60be2037f372f00c66eea8f9ec415fab3d5b85606 ascii256
 sha256=bcd297723e12b783d79c4ce8e7e67e3c03e5535cb5537703e8811cc69d8a368a ascii256=ac5fc43882df1662c9d03aa85d18b8166c1b0ce5cd4a220b008f69baf425aedc rc=0 bytes=2380 tests/conio/console_demo.bas
 sha256=9f55a57c4c130fc8cb3742bea0050dae81798bdecaecfb826925fba8ecf7df2f ascii256=0402586533132ba1e295b23a9c8182b1a77aa1da4cf0e1142a4d11db0b0301d7 rc=0 bytes=2421 tests/conio/cp_probe.bas
 sha256=ac545ca5bcf296a404b36ad7271d10bf86831f8b2d45503070d17dfb7a50c0ca ascii256=291b234052ae107013c91c6ec96d3c02b9ff7aedffe6030644be25e723a7d336 rc=0 bytes=3035 tests/conio/fmt_probe.bas
+sha256=b660874128901bcda41c68f7ca98f5eb388421f2ae18e82cacb2b6376dceb538 ascii256=9bd1e9e0d7ac42cab6a904052012aeaa5a5d1bcfb7a7f975f9ffdc7c26a288f7 rc=0 bytes=18984 tests/csit_syntax_cases/CsitCases.vbp
+sha256=0774ca67b5c09d8b4a09e922e7c4906db2d8b0114740767e385372d587590920 ascii256=9744278c3f6cf5c5ac16bb4bdbfa4a1b3f9657180c3ecb77041386e91cd65fb0 rc=0 bytes=4576 tests/csit_syntax_cases/modMain.bas
+sha256=9b0554daf1ea2363b2b8f69e48a17935e28db8fe83ad6a62cf6e07bca51ec190 ascii256=60973e96c89adad9937bf4f1bd7ca8366a17a7e6c3b2b2203a84381efe634500 rc=0 bytes=1406 tests/csit_syntax_cases/modOther.bas
 sha256=c1a6b13b9f79e5d6c367eec19e9a9b32635466ddc21d4418bd87b73d89dfe2a4 ascii256=c86e6949b2b81d62da1e84cae5316b5f9e62b7b1cb88a1ee94ed5645de1883b4 rc=0 bytes=51951 tests/CTimerDemo/CTimerDemo.vbp
 sha256=3c8197ea837ea8fafb931490e0aa6fc577d247e9f98c968b666caa9ba55de9f4 ascii256=2a4848a4e21c029e9fa531ec8c80f3ac7f95c3cc43b935eec019b85680ae5b32 rc=0 bytes=23976 tests/ctlhostm3/HmApp.vbp
 sha256=90de201eae39c41738db9d92230d34f3bbd72f5877050309512114b66cff94b3 ascii256=5d796c26a6232667ca7b15f75aeee730bb824996f7a12a4b0e1100820c1d90ae rc=0 bytes=18763 tests/ctlident/IdApp.vbp
