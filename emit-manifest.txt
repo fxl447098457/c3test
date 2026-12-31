@@ -1,7 +1,7 @@
-# c3-exe sha256=6dcf2163729000469a7b229c8ca9df2b436101cdd702112bfa515a0d8692bf09 size=15129600
+# c3-exe sha256=10602254968fda1269e89afabc3acb274aec69eee2dd2b17ed7da53cd59aaa2b size=15148544
 # toolset pe-lnk=14.52 vs=18.13.12503.80 msvc-installed=14.29.30133+14.44.35207+14.52.37025 runner=runnervm8z2it
-# arch=x64 inputs=1709
-# tier: hermetic=1550 env=159
+# arch=x64 inputs=1710
+# tier: hermetic=1551 env=159
 # env=tests/axcontrolsadd/AxAdd.vbp :: ocx-object
 # env=tests/axcontrolsadd/TnameShadow.vbp :: ocx-object
 # env=tests/b132_typedcom_local_scope/B132Main.bas :: createobject-progid
@@ -1356,6 +1356,7 @@ sha256=f52a44ed9d593550db768181f1c777d19b6765d3e7a8dc5d710bf16af89d2208 ascii256
 sha256=7b1d5e3e1ee4a306ca0c454b436a6fb5c0e5ffa12dab6c5255a93566c4cbb9e4 ascii256=8184943b06fc8c349cde40da0a301e060de96730c0951b23b340ea5f89238b27 rc=0 bytes=33920 tests/ctrltreeview/TvfApp.vbp
 sha256=03e157df08350ff558b487049b4a3b6061e0b4641d79626c1ed5f2fd37fa5b0e ascii256=2f7a06e9d113dd5d5fbccaf44176e7c7eed118f4f5fc70499d579e18104155fb rc=0 bytes=19076 tests/ctrlupdown/UpApp.vbp
 sha256=e6564a2718a4bf16e7ed0aec80475c1d06ab9eb880416d195f1de15b9002849f ascii256=0c927d57281e6b3c845a10be58a9798d405a7c5d0fccb66a2b6c4274848ae023 rc=0 bytes=54286 tests/ctrlwinsock/WsApp.vbp
+sha256=7d44b81a349f4d0539377601707cf1f448a5c87674f3a6a600487cfce6fbc9d5 ascii256=42d21a9fdadd537e66ba04186043efaa574020b7294db012f340e51301e73667 rc=0 bytes=13802 tests/ctrlwinsockarr/WsArrApp.vbp
 sha256=ce670c455772dc678c1574b8bb4ae53654706583c0d3862661b9e7cb6261dca6 ascii256=e8fea271621f60d4a6ea690252b72fad7f9cdbaacd7a21af113616f6d77a8406 rc=0 bytes=4855 tests/cxmodqual/cxmodqual.vbp
 sha256=82e26fb531be57f6e7051708e9db32c8c9c783e1f6a76fce09656e085a786d3a ascii256=9ce55d797c1e120d36cc9d1949eea02125d7cf6469129ad6192e129fc1d8ab4a rc=0 bytes=2260 tests/cxmodqual/ModCx.bas
 sha256=0208121cc576829d5e192981f1afba78e5d3a049faa35a8567b286b38452cffb ascii256=13b9f7f184abf7a54134c005662a25ff27a36a70dd65db3971baf6c4214c7e36 rc=0 bytes=1692 tests/cxmodqual/ModUse.bas
